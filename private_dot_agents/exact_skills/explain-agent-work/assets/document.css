@@ -1,0 +1,74 @@
+:root {
+  color-scheme: light dark;
+  --paper: #fcfaf4;
+  --ink: #222b29;
+  --muted: #505e59;
+  --line: #c7cabe;
+  --panel: #edf2ea;
+  --accent: #21594a;
+  --warm: #874a2b;
+  --sans: "Source Sans 3", "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif;
+  --serif: "STIX Two Text", "Noto Serif CJK JP", "Yu Mincho", serif;
+  font: 100%/1.9 var(--sans);
+  background: var(--paper);
+  color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #1d2321; --ink: #eef0e7; --muted: #bdc9bf; --line: #58665c; --panel: #26332c; --accent: #a2d1ba; --warm: #edb288; }
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { max-width: 54rem; margin: auto; padding: clamp(1.2rem, 5vw, 3.6rem); overflow-wrap: anywhere; }
+main { border-top: .28rem solid var(--accent); }
+h1, h2, h3 { font-family: var(--serif); line-height: 1.5; text-wrap: pretty; }
+h1 { margin: 1rem 0; font-size: clamp(1.85rem, 4.9vw, 2.85rem); letter-spacing: -.035em; }
+h2 { border-top: 1px solid var(--line); padding-top: .85rem; margin: 2.4rem 0 .65rem; font-size: clamp(1.35rem, 3vw, 1.62rem); }
+h3 { margin: 1.2rem 0 .35rem; font-size: 1.1rem; }
+p, ul, ol { margin: .65rem 0; }
+main > h1 + p { color: var(--muted); font-size: 1.08rem; }
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: .22em; }
+a:hover { text-decoration-thickness: 2px; }
+blockquote { margin: 1rem 0; border-inline-start: 3px solid var(--accent); padding: .25rem 1rem; }
+pre { overflow: auto; padding: .85rem 1rem; color: var(--ink); background: var(--panel); border-left: .2rem solid var(--accent); line-height: 1.6; }
+pre.shiki { color-scheme: light; border: 1px solid #d1d9e0; border-radius: .38rem; tab-size: 2; }
+code, kbd { font: .91em/1.6 "IBM Plex Mono", ui-monospace, monospace; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin: 1rem 0; }
+td, th { text-align: start; padding: .4rem .6rem; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-size: .9em; }
+figure { margin: 1rem 0; }
+figcaption, .note, footer { font-size: .86rem; color: var(--muted); line-height: 1.7; }
+figcaption { margin-top: .65rem; }
+img, svg, video { display: block; max-width: 100%; height: auto; }
+video { width: 100%; border-radius: .2rem; }
+.plate { padding: clamp(.8rem, 2.5vw, 1.4rem); background: var(--panel); border: 1px solid var(--line); }
+.plate > :first-child, .pair > section > :first-child { margin-top: 0; }
+.diagram { width: 100%; color: var(--ink); }
+.diagram text { fill: currentColor; font-family: var(--sans); }
+.diagram .wire { stroke: var(--accent); stroke-width: 2.4; fill: none; }
+.derivation { display: grid; gap: .2rem; border-block: 1px solid var(--line); padding: .55rem 0; }
+.derivation > div { display: grid; grid-template-columns: minmax(8rem, .8fr) 1.5fr; align-items: baseline; gap: .75rem; padding: .3rem .6rem; }
+math, .equation { color: light-dark(#181818, #f2f2f2); }
+.equation { font: 1.25rem/1.6 "STIX Two Text", Cambria, serif; }
+.term-blue { background-color: light-dark(#deecfc, #253f58); }
+.term-orange { background-color: light-dark(#ffead6, #51341f); }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin: 1rem 0; }
+.pair > section { border-top: .18rem solid var(--accent); padding: .7rem 1rem; background: var(--panel); }
+.pair > section + section { border-color: var(--warm); }
+.sequence { list-style: decimal; padding-inline-start: 1.75rem; }
+.sequence > li { border-inline-start: 1px solid var(--line); padding: .25rem 0 .4rem .85rem; }
+.sequence > li::marker { color: var(--warm); font-weight: 700; }
+details { border-top: 1px solid var(--line); padding: .55rem 0; }
+summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+footer { border-top: 1px solid var(--line); padding-top: .8rem; margin-top: 2.25rem; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 35rem) {
+  .pair { grid-template-columns: 1fr; gap: .65rem; }
+  .derivation > div { grid-template-columns: 1fr; gap: .05rem; }
+  td, th { padding-inline: .25rem; }
+}
+@media print {
+  :root { color-scheme: light; --paper: white; --ink: black; --muted: #333; --line: #aaa; --accent: #174c3c; --panel: #f3f5ef; }
+  body { max-width: none; padding: 0; }
+  h2, h3 { break-after: avoid; }
+  figure, pre, .pair, .derivation { break-inside: avoid; }
+  footer { display: none; }
+}

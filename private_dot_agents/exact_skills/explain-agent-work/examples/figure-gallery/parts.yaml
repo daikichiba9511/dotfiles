@@ -1,0 +1,110 @@
+field:
+  type: vector
+  figure: 1
+  title: 電場を直交する二方向に分ける
+  caption: 斜めの矢印の長さは5 N/C。水平に進む経路に沿うのは、オレンジの実線で示す x 成分の3 N/C である。
+  axes: [x, y]
+  components: [3, 4]
+  unit: N/C
+potential:
+  type: line
+  figure: 2
+  title: x 方向の移動距離と電位
+  caption: 塗りつぶした点は x = 2 m、電位 6 V。電場が一様なので、この例では点と点の間でも傾きは一定である。
+  axes: [位置 x (m), 電位 (V)]
+  points: [[0, 12], [1, 9], [2, 6], [3, 3]]
+  focus: 2
+window:
+  type: matrix
+  figure: 3
+  title: 平均を取る四つの画素
+  caption: 行と列は0から数える。破線内の値は 2、4、6、8 で、対応する出力はその平均の5になる。
+  values: [[0, 0, 0, 0], [0, 2, 4, 0], [0, 6, 8, 0], [0, 0, 0, 0]]
+  window: [1, 1, 2, 2]
+pipeline:
+  type: flow
+  figure: 4
+  title: 入力から出力までの二つの操作
+  caption: 中間の特徴 z には全列がある。右側の操作で幅が半分になる。
+  steps: [画像 x, 特徴 z, 出力 y]
+  links: [畳み込み, 2列おき]
+  focus: 1
+stripe:
+  type: sampling
+  figure: 5
+  title: 同じ偶数列を選んだ結果
+  caption: 三角が残す列を示す。1画素の移動だけで、出力の全要素が0から1に変わる。
+  height: 3
+  stride: 2
+  samples: [{label: 元画像, bits: '01010101'}, {label: 右へ1画素, bits: '10101010'}]
+shifts:
+  type: comparison
+  figure: 6
+  title: 平滑化の影響は入力によって違う
+  caption: 交互縞では差がゼロになる。段差のある画像では、平滑化しても平均絶対差が 0.25 残る。
+  axis: 出力の平均絶対差
+  conditions: [平滑化なし, 平滑化あり]
+  rows: [[交互縞, 1, 0], [段差, 0.5, 0.25]]
+exchange:
+  type: sequence
+  figure: 7
+  title: 中継を介したバイト範囲の取得
+  caption: 上から下へ時間が進む。プレーヤーと配信元は直接通信せず、要求も応答も中継を一度通る。
+  actors: [プレーヤー, 中継, 配信元]
+  messages:
+    - [プレーヤー, 中継, 'GET bytes=4-9']
+    - [中継, 配信元, 'GET bytes=4-9']
+    - [配信元, 中継, '206・456789']
+    - [中継, プレーヤー, '206・456789']
+bytes:
+  type: range
+  figure: 8
+  title: 16バイトのうち位置4から9を選ぶ
+  caption: 括弧の内側は 456789。両端を含むため、返す長さは 9 − 4 + 1 = 6 バイトである。
+  cells: '0123456789ABCDEF'
+  selected: [4, 9]
+  unit: バイト
+status:
+  type: decision
+  figure: 9
+  title: 三つの要求に対して選ぶ応答
+  caption: 同じファイルでも、範囲の有無と重なりによって応答が決まる。206 の場合だけ、指定の切片を返す。
+  subject: GET /clip
+  branches:
+    - [範囲指定なし, 200・全16バイト]
+    - ['bytes=4-9', 206・6バイト]
+    - ['bytes=16-', 416・範囲外]
+download:
+  type: flowchart
+  figure: 10
+  title: 分割取得を続ける条件と、全体応答で完了する経路
+  caption: 206 で未取得部分が残れば、保存済みの直後から要求を繰り返す。200 で全体を受け取った経路と、最後の切片を保存した経路は、同じ「完了」に合流する。
+  nodes:
+    start: [terminal, 開始]
+    fetch: 次の範囲を要求
+    status: [decision, 応答は？]
+    append: 切片を指定位置に保存
+    pending: [decision, 未取得あり？]
+    replace: 全体を置き換える
+    done: [terminal, 完了]
+  edges:
+    - [start, fetch]
+    - [fetch, status]
+    - [status, append, '206']
+    - [append, pending]
+    - [pending, fetch, はい]
+    - [pending, done, いいえ]
+    - [status, replace, '200']
+    - [replace, done]
+check:
+  type: quiz
+  items:
+    - title: 電場から電位差を求める
+      ask: 図1の出発点から今度は真上に2 m進む。電位変化を決めるのはどの成分で、何 V 変わるか。
+      answer: 経路に沿う y 成分の 4 N/C を使う。電場と同じ向きに進むので、電位変化は −4 × 2 = −8 V。成分を読むにはベクトル図が向く。
+    - title: 処理を変えた効果を比べる
+      ask: 平滑化で交互縞の差がゼロになった。この結果が段差にも当てはまるかを、一枚で確かめるならどの図を使うか。
+      answer: 対比較図で、入力ごとに平滑化前と平滑化後を同じ軸に置く。交互縞は 1 から 0、段差は 0.5 から 0.25 なので、後者には差が残る。
+    - title: 中継で受け取った416を説明する
+      ask: 誰が416を返したかと、どの条件で416になったかを説明したい。どの二枚を使い分けるか。
+      answer: 中継と配信元のどちらから返ったかは、実際の送受信をシーケンス図に置く。判定理由は分岐図に置き、要求の開始位置が最後のオフセットを越えた場合を指す。
