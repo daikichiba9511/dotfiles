@@ -57,7 +57,7 @@ Wait for all scouts before synthesis.
 
 ### 4. Synthesize evidence
 
-Merge scout outputs into this table:
+Merge scout outputs into this working evidence table. It supports synthesis and critique; it is not the required structure of the final answer.
 
 | Item | Content |
 | --- | --- |
@@ -102,16 +102,11 @@ Do not ask the experimenter to redo literature or codebase exploration.
 
 ## Final Output
 
-Return:
+- Lead with the answer or current judgment and the scope needed to interpret it.
+- Organize the explanation by substantive question or claim. Keep the evidence, reasoning, relevant counterevidence, and material uncertainty together.
+- Preserve the distinction between facts and inference in the wording. Separate headings for facts, hypotheses, uncertainty, or confidence are not required.
+- State assumptions where the argument first depends on them; carry them forward unless they change. Avoid repeating the same claim under different evidence-status headings.
+- Propose a next experiment only when it resolves an uncertainty that matters to the user's decision.
+- Keep detailed evidence tables in the working record. Include them when requested or when they help assess the comparison; do not repeat the prose in a second format.
 
-1. Research questions
-2. Confirmed facts
-3. Main hypotheses
-4. Supporting evidence
-5. Counterevidence and objections
-6. Uncertainty
-7. Current judgment
-8. Confidence
-9. Minimum next experiment
-
-Keep the answer concise unless the user asks for a full memo.
+Match the depth to the requested outcome. A full memo may need several sections; a narrow conclusion may need only a few connected paragraphs.

@@ -29,30 +29,32 @@ Ask user:
 
 ## Example Document Structure
 
+Choose sections for the document's purpose. A handoff may need decisions and next actions; an explanation may need definitions and reasoning.
+Use a short opening to establish the purpose and main result. Omit a closing summary when it would only repeat that opening.
+
 ```markdown
 # Title
 
-## Overview
-[Brief description of content]
+[Purpose and main result or decision.]
 
-## Details
-### Section 1
-- ...
+## [First topic]
+[Explain the topic in connected paragraphs, including the reasoning needed to understand it.]
 
-### Section 2
-- ...
+## [Next topic]
+[Develop the next point in the order the reader needs.]
 
-## Summary
-- ...
-
-## References (optional)
-- ...
+## Next actions
+[For a handoff, list concrete remaining actions and their owners when known. Omit if there are none.]
 ```
+
+Place references next to the claims they support. Add a separate reference list only when it helps readers find source material.
 
 ## Guidelines
 
 - Use heading levels appropriately
-- Avoid long paragraphs, use lists
+- Use paragraphs for definitions, reasons, and causal explanations. Keep related sentences together around one topic; split when the topic changes, not merely because the paragraph is long.
+- Use lists for parallel items or ordered steps and tables for comparisons. Do not turn a connected explanation into bullets solely to shorten its paragraphs.
+- Keep terminology consistent and include conditions where they qualify the relevant claim.
 - Always wrap code in code blocks
 - Use relative paths for links (when possible)
 

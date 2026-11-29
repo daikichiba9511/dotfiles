@@ -35,7 +35,8 @@ allowed-tools: Read, Glob, Grep, Bash(npx markdownlint:*), Bash(markdownlint:*),
 bun ~/.agents/skills/japanese-tech-writing/scripts/jp-readability.ts lint <file>
 ```
 
-続けて `references/lint-spec.md` のチェック一覧に従い、機械的に検出できる項目を行番号付きで報告する。
+続けて `references/lint-spec.md` の機械的チェックを確認する。
+文字数や文数だけでは警告せず、読みやすさに関する判断は Step 3 で文脈と照らす。
 
 ### Step 3: 文章レビュー
 
@@ -43,7 +44,8 @@ bun ~/.agents/skills/japanese-tech-writing/scripts/jp-readability.ts lint <file>
 
 ### Step 4: 報告
 
-`references/lint-spec.md` の報告テンプレートに従い、サマリー、詳細、文章レビューの順で出す。
+`references/lint-spec.md` に従い、重大な問題から原文の位置、理由、修正案を示す。
+指摘数に合う構成を選び、同じ問題を詳細と総評で繰り返さない。
 
 ## ルール
 

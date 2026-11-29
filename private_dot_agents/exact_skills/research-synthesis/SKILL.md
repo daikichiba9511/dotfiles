@@ -1,18 +1,20 @@
 ---
 name: research-synthesis
-description: "Use for a bounded, source-backed investigation or comparison of a technical topic, codebase, paper, API, benchmark, Kaggle discussion, or design option that ends in a written synthesis. Do not use when implementation alone is requested or when a multi-stage subagent research program is needed."
+description: "Use for a bounded source-backed investigation, comparison of alternatives, or adoption recommendation. Do not use when the primary goal is to understand a concept, mechanism, or design rationale, even if facts need checking; also exclude implementation-only tasks and multi-stage subagent research."
 allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Bash(kaggle:*)
 ---
 
 # Research Synthesis
 
-Source-backed research workflow for technical questions.
+Source-backed research workflow for findings, comparisons, and adoption decisions.
+Choose by the requested outcome: conceptual explanations are outside this skill's scope.
+For substantial Japanese technical explanations, including in chat, use `japanese-tech-generation`.
 Use `references/report-format.md` when you need a full comparison memo, option matrix, or recommendation write-up.
 
 ## Core Rules
 
 - Prefer primary sources: official docs, source code, papers, specs, benchmark repositories
-- Compare at least two plausible approaches when the answer is not obvious
+- Compare plausible approaches when the user's question or decision requires alternatives
 - Research first; do not jump to implementation advice until the evidence is organized
 
 ## Workflow
@@ -51,7 +53,7 @@ Do not merge multiple claims together if they depend on different evidence.
 
 ### Step 4: Compare and synthesize
 
-Organize findings by the user's decision surface:
+Select the dimensions that affect the user's question or decision:
 
 - trade-offs
 - prerequisites
@@ -60,7 +62,8 @@ Organize findings by the user's decision surface:
 - maintenance cost
 - performance or quality impact
 
-Use the report formats in `references/report-format.md` when the result needs structure.
+These are investigation criteria, not a mandatory outline for the answer.
+Use the report formats in `references/report-format.md` when a comparison memo is needed.
 
 ### Step 5: Recommend
 
