@@ -1,0 +1,20 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- $config := dict -}}
+{{- if ne (.chezmoi.stdin | trim) "" -}}
+{{-   $config = .chezmoi.stdin | fromJson -}}
+{{- end -}}
+
+{{- /* JSON Schema for editor autocomplete and validation (preserved by agy). */ -}}
+{{- $config = $config | setValueAtPath "$schema" "https://antigravity.google/schemas/v1/settings.json" -}}
+
+{{- /* Display preferences:
+     colorScheme="terminal" and verbosity="medium" are agy system defaults.
+     Unsetting these keys enforces the defaults while staying idempotent with
+     agy's startup normalization (which strips keys set to default values). */ -}}
+{{- $_ := unset $config "colorScheme" -}}
+{{- $_ := unset $config "verbosity" -}}
+
+{{- /* Custom status line script. */ -}}
+{{- $config = $config | setValueAtPath "statusLine" (dict "type" "command" "command" "~/.gemini/antigravity-cli/statusline.sh") -}}
+
+{{ $config | toPrettyJson }}
