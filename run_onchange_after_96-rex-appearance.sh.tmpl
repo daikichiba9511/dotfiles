@@ -1,0 +1,11 @@
+{{ if eq .chezmoi.os "darwin" -}}
+#!/bin/bash
+set -eu
+
+# Store only appearance preferences, never Rex's full plist or runtime state.
+domain="com.superlogical.rex"
+defaults write "$domain" Workspace.terminalFontName -string "UDEV Gothic 35NF"
+defaults write "$domain" Workspace.terminalFontPointSize -float 13
+defaults write "$domain" Workspace.terminalCursorBlinkIntervalMilliseconds -int 0
+defaults write "$domain" Workspace.terminalCursorBlinkUsesCustomInterval -bool false
+{{ end -}}
