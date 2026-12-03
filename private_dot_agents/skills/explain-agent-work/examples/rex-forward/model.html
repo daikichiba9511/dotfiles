@@ -1,0 +1,28 @@
+<figure class="plate">
+  <svg class="diagram" viewBox="0 0 560 134" role="img" aria-labelledby="network-title network-description">
+    <title id="network-title">教材へリクエストを送る二つの経路</title>
+    <desc id="network-description">手元のブラウザからは Rex 転送を通って Bun へ届く。SSH 先の端末からは Bun へ直接届く。</desc>
+    <g fill="var(--paper)" stroke="var(--line)" stroke-width="1.5">
+      <rect x="3" y="13" width="144" height="40" rx="3"/>
+      <rect x="211" y="13" width="126" height="40" rx="3"/>
+      <rect x="211" y="84" width="126" height="40" rx="3"/>
+      <rect x="410" y="13" width="145" height="40" rx="3"/>
+    </g>
+    <g class="wire" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M148 33 H203 m-8 -5 8 5 -8 5"/>
+      <path d="M338 33 H401 m-8 -5 8 5 -8 5"/>
+      <path d="M338 104 H482 V60 m-5 8 5 -8 5 8"/>
+    </g>
+    <g text-anchor="middle" font-size="18">
+      <text x="75" y="40">手元のブラウザ</text>
+      <text x="274" y="40">Rex 転送 F</text>
+      <text x="274" y="111">SSH 先の端末</text>
+      <text x="482" y="40">Bun 配信 B</text>
+    </g>
+  </svg>
+  <figcaption>図1　矢印は新しいリクエストの向き。SSH 先の端末から送る経路は、転送 F を通らない。</figcaption>
+</figure>
+<div class="derivation">
+  <div><math class="equation" aria-label="手元に届く条件 L は F かつ B"><mi>L</mi><mo>=</mo><mi>F</mi><mo>∧</mo><mi>B</mi></math><span>手元で教材を受け取るには、転送と配信の両方が必要になる。</span></div>
+  <div><math class="equation" aria-label="SSH 先で直接届く条件 R は B"><mi>R</mi><mo>=</mo><mi>B</mi></math><span>SSH 先で直接アクセスするときは、配信の状態だけで決まる。</span></div>
+</div>

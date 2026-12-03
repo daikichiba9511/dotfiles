@@ -1,0 +1,36 @@
+<form class="answer">
+  <label>あなたの回答とその理由
+    <textarea name="answer" rows="3" required></textarea>
+  </label>
+  <button>問題と回答をコピー</button>
+  <output role="status"></output>
+  <script>
+    {
+      const form = document.currentScript.parentElement;
+      const question = form.previousElementSibling.textContent.trim();
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const text = "次の回答を読んで、理由を補足してください。\n\n" + question
+          + "\n\n私の回答\n" + form.elements.answer.value;
+        const status = form.querySelector("output");
+        try {
+          await navigator.clipboard.writeText(text);
+          status.textContent = "コピーしました。エージェントとの会話に貼り付けてください。";
+        } catch {
+          const copy = document.createElement("textarea");
+          copy.readOnly = true;
+          copy.setAttribute("aria-label", "会話に貼り付ける文章");
+          copy.value = text;
+          status.replaceChildren("選択した文章をコピーして、会話に貼り付けてください。", copy);
+          copy.select();
+        }
+      });
+    }
+  </script>
+</form>
+<style>
+  .answer { margin: 1rem 0; }
+  .answer textarea { display: block; box-sizing: border-box; width: 100%; padding: .6rem; margin: .4rem 0; font: inherit; border: 1px solid var(--line); border-radius: .3rem; }
+  .answer button { padding: .5rem .9rem; font: inherit; background: var(--accent); color: var(--paper); border: 0; border-radius: .3rem; cursor: pointer; }
+  .answer output { display: block; color: var(--muted); font-size: .85rem; }
+</style>

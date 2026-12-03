@@ -1,0 +1,11 @@
+<figure>
+  <video controls playsinline preload="metadata" poster="media/forward-observation.webp" width="800" height="360" aria-label="転送を閉じる前後の curl の実測結果">
+    <source src="media/forward-observation.mp4" type="video/mp4">
+  </video>
+  <figcaption>実測した出力を三場面に並べた無音の映像。同じホストで Rex のクライアントとサーバーを動かし、転送経由と直接接続を別々のポートで試した。二台の間のネットワーク障害はこの観測の対象外となる。</figcaption>
+</figure>
+<ol class="sequence">
+  <li><strong>転送を開く。</strong> 転送先と Bun の待受先の両方から HTTP 200 が返る。</li>
+  <li><strong>転送だけを閉じる。</strong> 閉じたポートに再接続した curl は終了コード 7 を返す。</li>
+  <li><strong>Bun に直接送る。</strong> 新しいリクエストにも HTTP 200 が返る。Bun の再起動は挟んでいない。</li>
+</ol>

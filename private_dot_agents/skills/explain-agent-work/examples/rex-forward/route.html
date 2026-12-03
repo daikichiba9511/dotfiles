@@ -1,0 +1,25 @@
+<figure class="plate route">
+  <fieldset>
+    <legend>二つの経路で予測を試す</legend>
+    <label><input type="checkbox" id="forwarding" checked> 転送 F を開く</label>
+    <label><input type="checkbox" id="serving" checked> Bun B を動かす</label>
+  </fieldset>
+  <div class="pair" aria-live="polite">
+    <section><h3>手元から</h3><output id="local-result"><span>教材が届かない</span><strong>教材が届く</strong></output></section>
+    <section><h3>SSH 先から直接</h3><output id="remote-result"><span>教材が届かない</span><strong>教材が届く</strong></output></section>
+  </div>
+  <figcaption>図2　チェックを一つずつ外すと、その条件を必要とする経路だけで結果が変わる。ここで切り替えるのは図1のモデルの状態である。</figcaption>
+</figure>
+<style>
+  .route fieldset { padding: 0; margin: 0; border: 0; }
+  .route legend { font-weight: 700; margin-bottom: .25rem; }
+  .route label { display: inline-block; margin-right: 1.1rem; padding: .25rem 0; cursor: pointer; }
+  .route input { width: 1.05rem; height: 1.05rem; accent-color: var(--accent); vertical-align: middle; }
+  .route .pair > section { background: var(--paper); }
+  .route output { display: block; font-weight: 700; }
+  .route output strong { display: none; }
+  .route:has(#forwarding:checked):has(#serving:checked) #local-result span,
+  .route:has(#serving:checked) #remote-result span { display: none; }
+  .route:has(#forwarding:checked):has(#serving:checked) #local-result strong,
+  .route:has(#serving:checked) #remote-result strong { display: inline; }
+</style>

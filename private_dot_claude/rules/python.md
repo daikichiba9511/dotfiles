@@ -11,6 +11,8 @@ paths:
 - Generics: PEP 585 builtins (`list[str]`, `dict[str, int]`, `T | None`), never `typing.List`/`typing.Dict`/`Optional`. This composes with the abstract-argument rule: `collections.abc` for argument abstraction, builtin generics for concrete types.
 
 ## Validation / Domain Models
+Use the following conventions for maintained product interfaces. For exploratory ML code, choose the representation that makes the experiment easy to inspect and change.
+
 - Boundary validation: pydantic with `frozen=True`
 - Domain models: `dataclasses.dataclass(frozen=True)`
 - Convert via `to_<domain_model>()` after validation

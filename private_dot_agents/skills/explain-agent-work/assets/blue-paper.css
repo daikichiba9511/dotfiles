@@ -1,0 +1,59 @@
+:root { color-scheme: light; --paper: #fdfdfe; --ink: #263244; --muted: #4c6077; --line: #cbd6e2; --panel: #eaf3ff; --accent: #2056a0; --warm: #b94c00; }
+body { max-width: 56rem; }
+main > h1 { max-width: 23em; }
+main > h2 { margin-top: 2.65rem; }
+main > p { margin-block: .85rem; }
+.plate svg { margin-inline: auto; width: 100%; max-width: 37rem; }
+.plate svg text { font-family: var(--sans); fill: var(--ink); }
+.plate svg .selected { fill: var(--warm); font-weight: 650; }
+.plate svg .axis { stroke: var(--muted); stroke-width: 1.2; }
+.plate svg .curve { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linejoin: round; }
+.plate svg .guide { fill: none; stroke: var(--warm); stroke-width: 1.6; stroke-dasharray: 5 4; }
+figcaption b:first-child { color: var(--accent); }
+.equations { margin: 1.1rem 0; padding: .35rem clamp(.45rem, 2vw, 1rem); border-block: 1px solid var(--line); }
+.equations > div { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: center; gap: .4rem 1rem; padding: .55rem 0; }
+.equations > div + div { border-top: 1px dotted var(--line); }
+.equations math { font-size: 1.25rem; }
+.equations span { font-size: .92rem; }
+.explore { margin: 1rem 0; border: 1px solid var(--line); background: var(--panel); padding: 1rem; }
+.explore legend { padding-inline: .4rem; font-weight: 700; }
+.explore label { display: inline-block; padding: .25rem .6rem; margin: .15rem; background: var(--paper); border: 1px solid var(--line); border-radius: .25rem; cursor: pointer; }
+.explore input { accent-color: var(--warm); }
+.explore label:has(:checked) { border: 2px solid var(--warm); padding: calc(.25rem - 1px) calc(.6rem - 1px); color: var(--warm); }
+.explore .outcome { display: none; padding: .65rem .8rem; margin-top: .65rem; background: var(--paper); border-left: 3px solid var(--warm); }
+.choice-set { display: flex; flex-wrap: wrap; align-items: baseline; }
+.choice-set > .outcome { order: 1; flex-basis: 100%; }
+.choice-set > label:has(:checked) + .outcome { display: block; }
+.explore:has(input[value="a"]:checked) .outcome.a, .explore:has(input[value="b"]:checked) .outcome.b, .explore:has(input[value="c"]:checked) .outcome.c { display: block; }
+.readings { margin: .5rem 0; }
+.readings > div { display: flex; align-items: center; gap: .5rem; margin: .3rem 0; }
+.readings dt { width: 7em; flex-shrink: 0; font-size: .87rem; }
+.readings dd { display: flex; align-items: center; flex: 1; gap: .55rem; margin: 0; font-variant-numeric: tabular-nums; }
+.track { flex: 1; max-width: 12rem; height: .65rem; background: var(--panel); }
+.track i { display: block; height: 100%; background: var(--warm); }
+.pixels, .byte-map { display: grid; text-align: center; font-variant-numeric: tabular-nums; }
+.pixels { width: min(100%, 13rem); grid-template-columns: repeat(4, 1fr); }
+.pixels b, .byte-map > * { border: 1px solid #74889f; }
+.pixels b { padding: .2rem; font-size: .82rem; }
+.byte-map { grid-template-columns: repeat(16, minmax(0, 1fr)); }
+.byte-map strong { background: #ffebdc; border: 2px solid var(--warm); color: var(--warm); }
+.pair > section + section { border-color: var(--accent); }
+.sequence > li::marker { color: var(--accent); }
+pre { tab-size: 2; }
+@media (max-width: 38rem) {
+  .equations > div { grid-template-columns: minmax(0, 1fr); }
+  .equations math { font-size: 1.12rem; }
+  .readings > div { display: block; }
+}
+
+.figure-scroll { overflow-x: auto; }
+.plate svg .message-label, .flowchart .edge text { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+.decision-tree { max-width: 30rem; margin-inline: auto; }
+.decision-tree > b { display: inline-block; background: var(--paper); border: 1px solid var(--accent); border-radius: .25rem; padding: .25rem .7rem; }
+.decision-tree ul { list-style: none; margin: 0 0 0 .9rem; padding: .3rem 0 0; position: relative; }
+.decision-tree li { position: relative; display: grid; grid-template-columns: minmax(0,1.5fr) auto minmax(0,1fr); align-items: center; gap: .45rem; padding: .4rem 0 .4rem 1rem; }
+.decision-tree li::before, .decision-tree li::after { content: ""; position: absolute; left: 0; }
+.decision-tree li::before { top: -.3rem; bottom: 0; border-left: 1px solid var(--accent); }
+.decision-tree li:last-child::before { bottom: 50%; }
+.decision-tree li::after { top: 50%; width: .7rem; border-top: 1px solid var(--accent); }
+.decision-tree li strong { padding: .2rem .45rem; border: 1px solid var(--line); background: var(--paper); border-radius: .25rem; }

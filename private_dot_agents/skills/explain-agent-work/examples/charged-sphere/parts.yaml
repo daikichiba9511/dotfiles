@@ -1,0 +1,59 @@
+flux-equations:
+  type: equations
+  rows:
+  - tex: d\Phi_E=E\cos{orange|\theta|}\,{blue|dA|}
+    why: 内積の定義を使う。{orange|θ|} は電場と外向き法線がなす角で、E cos θ が法線方向の成分になる。これに{blue|面素の面積 dA|} を掛ける。
+  - tex: \oint_S \mathbf{E}\cdot d\mathbf{A}=\frac{Q_{\mathrm{in}}}{\varepsilon_0}
+    why: ガウスの法則。左辺は閉曲面全体を通る電束、右辺の Qᵢₙ はその面が包む正味電荷。ε₀ は真空の誘電率である。
+shells-equations:
+  type: equations
+  rows:
+  - tex: \oint_S \mathbf{E}\cdot d\mathbf{A}=E_r \,4\pi r^2
+    why: 球対称性により、電場は球面に垂直で Eᵣ は面上で一定になる。積分の外へ Eᵣ を出すと、残る面積の積分が 4πr² になる。
+inside:
+  type: equations
+  rows:
+  - tex: \rho=\frac{Q}{(4/3)\pi R^3}
+    why: 物体全体で密度が一定。
+  - tex: Q_{\mathrm{in}}(r)=\rho\,\frac{4\pi r^3}{3}=Q\!\left(\frac rR\right)^3
+    why: 球内では半径 r の球だけを数える。
+  - tex: E_r(r)=\frac{Q_{\mathrm{in}}(r)}{4\pi\varepsilon_0 r^2}=\frac{Qr}{4\pi\varepsilon_0 R^3}
+    why: 0 < r ≤ R。体積から来る三乗と面積から来る二乗が約分される。
+outside:
+  type: equations
+  rows:
+  - tex: E_r(r)=\frac{Q}{4\pi\varepsilon_0 r^2}\quad(r\ge R)
+    why: 外側では半径を変えても包む電荷は一定。
+  - tex: E_R\equiv E_r(R)=\frac{Q}{4\pi\varepsilon_0 R^2}
+    why: 表面の電場を 基準にとると、異なる大きさの球も同じグラフで比べられる。
+radius:
+  type: choices
+  prompt: 測定半径を選ぶと、包む電荷と電場の比はどう変わるか
+  bars:
+  - 包む電荷 / Q
+  - 電場 / 表面の電場
+  options:
+  - label: 0.10 m
+    result: 球内。電荷は全体の 1/8、面積は表面の 1/4。割り合わせると電場は表面の 1/2。
+    values: [0.125, 0.5]
+  - label: 0.20 m
+    result: 表面で全電荷をちょうど包む。内側・外側のどちらの式でも約 1.8 × 10³ N/C。
+    values: [1, 1]
+  - label: 0.40 m
+    result: 球外。電荷は全体のまま、面積が表面の4倍。電場は表面の 1/4。
+    values: [1, 0.25]
+check:
+  type: quiz
+  items:
+  - title: 同じ強さになる点を探す
+    ask: 球外の *r* = 2*R* と同じ強さの電場になる点は、球内のどの半径にあるだろうか。
+    reveal: 二つの枝を使って解く
+    answer: 外側の式から電場は表面の 1/4。内側では電場の比が半径の比に等しいので、*r* = *R*/4 である。電場の大きさを一度測っただけでは、観測点が内側か外側かを一意に決められない。
+  - title: 球形でも対称性を失う場合
+    ask: 球の上半分だけの密度を2倍にする。同心球面を選んだとき、導出のどの行が使えなくなるか。
+    reveal: 電束と一点の電場を区別する
+    answer: ガウスの法則はそのまま成り立つ。失われるのは、面上の法線方向成分が全点で同じだから積分を 4πr²Eᵣ に置き換えられる、という段階である。形が球でも、電荷分布には上下の違いがある。
+  - title: 電荷が表面にだけあるとしたら
+    ask: 同じ *Q* が、半径 *R* の薄い球殻の表面に一様に分布するとする。内側と外側のグラフはそれぞれどう変わるか。
+    reveal: ガウス面が包む電荷を数え直す
+    answer: 球内では包む電荷がゼロで、球対称性もあるため電場は全域でゼロ。球外では全電荷と対称性が元の例と同じなので外側の曲線はそのまま残る。球殻には面電荷があるので、表面の直前と直後で半径方向成分が跳ぶ。

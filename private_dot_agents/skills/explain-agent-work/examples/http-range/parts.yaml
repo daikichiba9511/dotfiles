@@ -1,0 +1,46 @@
+offsets:
+  type: range
+  figure: 2
+  title: 0から15までのオフセットのうち4から9を選ぶ
+  caption: 上段が0始まりのオフセット、枠の中が実データ。括弧で示した4〜9の両端を数える。
+  cells: 0123456789ABCDEF
+  selected: [4, 9]
+  unit: バイト
+offsets-equations:
+  type: equations
+  rows:
+  - tex: N_{\mathrm{part}}=b-a+1=9-4+1=6
+    why: a は先頭、b は末尾のオフセット。両端を含む。
+  - tex: '[a,{blue|b|}]_{\mathrm{HTTP}}\;\longrightarrow\;[a,{orange|b+1|})_{\mathrm{array}}'
+    why: HTTP の{blue|末尾 b|} は最後に含める位置。配列の{orange|終端 b + 1|} は最初に除く位置。図の例では 9 までを返すため、subarray(4, 10) と書く。
+probe:
+  type: choices
+  prompt: 要求の先頭を1バイトずつ進める
+  cells: 0123456789ABCDEF
+  options:
+  - label: bytes=14-
+    result: オフセット14と15に重なり、本文は EF。Content-Length は2。
+    selected: [14, 15]
+    code: '206 · Content-Range: bytes 14-15/16'
+  - label: bytes=15-
+    result: 最後の1バイトだけに重なる。本文は F、長さは1。
+    selected: [15, 15]
+    code: '206 · Content-Range: bytes 15-15/16'
+  - label: bytes=16-
+    result: 先頭がファイル末尾の一つ先で、重なりはゼロ。本文は空。
+    code: '416 · Content-Range: bytes */16'
+check:
+  type: quiz
+  items:
+  - title: 1バイトだけ要求する
+    ask: '`Range: bytes=8-8` の応答ヘッダーと本文はどうなるか。配列からどの範囲を切り出すかも考えよう。'
+    reveal: 両端の定義から確かめる
+    answer: 206、Content-Range は bytes 8-8/16、Content-Length は1、本文は文字 8。配列の区間は [8, 9) である。HTTP の開始と終端が同じでも空区間にはならない。
+  - title: 最後の4バイトと、4番目から先を区別する
+    ask: '`bytes=-4` と `bytes=4-` では、それぞれ何バイトを受け取るか。'
+    reveal: 省略した側の意味を考える
+    answer: 前者は末尾から4バイトで CDEF。後者はオフセット4から末尾までの12バイトで 456789ABCDEF。ハイフンの左右どちらに数値があるかで意味が変わる。
+  - title: 続きを要求したのに200が来た
+    ask: すでに8バイト保存したクライアントが続きの Range を送り、長さ16の200を受け取った。本文を末尾に足すと何が起こるか。
+    reveal: 受信側の配置を考える
+    answer: 24バイトになり、先頭部分を二重に含む。200の本文は選択された表現全体なので、新しい全体として扱う。206なら Content-Range で実際の開始・終了位置を確認する。

@@ -1,0 +1,11 @@
+<figure class="plate">
+<svg viewBox="0 0 355 190" role="img" aria-labelledby="conversation-title"><title id="conversation-title">プレーヤーの時刻指定から HTTP の部分応答まで</title>
+
+<g font-size="13" font-weight="600" text-anchor="middle"><text x="50" y="19">プレーヤー</text><text x="273" y="19">HTTP サーバー</text></g>
+<g stroke="#74889f" stroke-dasharray="3 3"><path d="M50 28v148"/><path d="M273 28v148"/></g>
+<g class="curve"><path d="M52 79H267m-7 -5 7 5 -7 5"/><path d="M271 136H56m7 -5 -7 5 7 5"/></g>
+<g font-size="13"><text x="62" y="46">時刻から必要な位置を決める</text><text x="84" y="72" class="selected">GET · Range: bytes=4-9</text><text x="82" y="124">206 · bytes 4-9/16</text><text x="69" y="159">本文 456789 をオフセット4に置く</text></g>
+
+</svg>
+<figcaption><b>図1</b>　下に向かうほど時間が進む。どの位置を要求するかはプレーヤーが決め、応答は実際に返した位置を伝える。この16バイトは通信だけを調べるための例である。</figcaption>
+</figure>

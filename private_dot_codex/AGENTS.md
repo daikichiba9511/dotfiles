@@ -5,7 +5,7 @@
 
 ## Durable Memory
 
-- Use `$reconcile-memory` when the user explicitly asks to remember or forget something, corrects a reusable fact, preference, or instruction, reports a verified change that supersedes stored information, or asks to audit long-term memory.
+- For a request to remember, forget, or audit long-term memory, apply the reconciliation rules below. A correction or verified change can identify which related claims need review.
 - Search for related memories before writing. Reconcile the new statement with the existing cluster instead of appending an isolated duplicate.
 - Preserve the claim in a complete sentence together with its source, epistemic status, temporal validity, and scope. Do not treat age alone as evidence that a memory is false or unreliable.
 - Keep superseded claims as historical context unless deletion is explicitly requested. Do not present historical, conditional, contradicted, or inferred claims as current facts.

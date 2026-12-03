@@ -1,0 +1,4 @@
+interface:
+  display_name: "エージェントの説明を試す"
+  short_description: "図と式、実行例、理解確認の問題を組み合わせた HTML 教材を作る"
+  default_prompt: "$explain-agent-work で、直前の説明を図と具体例でたどり、問題で理解を確かめられる教材にしてください。"
