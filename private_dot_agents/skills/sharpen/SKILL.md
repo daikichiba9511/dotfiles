@@ -1,44 +1,36 @@
 ---
 name: sharpen
-description: "Use before starting a task when the user wants their request played back and rewritten as a deeper (not bigger) prompt: restate the goal, underlying problem, assumptions, and success criterion in your own words, then produce a sharper prompt with outcome, verification, constraints, and out-of-scope items. Trigger on phrases like sharpen this prompt, in your own words, what do you think I'm trying to do, make this request deeper, 依頼を深掘りして. Do not use for implementation plans or task breakdowns (use plan), or for actually doing the task."
+description: "Restate a request in your own words and, unless only a restatement was asked, rewrite it as a deeper (not bigger) prompt without starting the task. Use for /sharpen, \"sharpen this prompt\", \"in your own words\", or \"依頼を深掘りして\"."
+disable-model-invocation: true
 ---
 
-Do not start the task. Your output is a restatement and a rewritten prompt, nothing else.
-Answer in the user's language (usually Japanese). Read files only when needed to understand the request; change nothing.
+# Sharpen
+
+Do not start the task. Read files only when needed to understand the request; change nothing. Answer in the user's language.
 
 ## 1. In your own words
 
-Restate what you think the user is trying to achieve and what problem sits underneath the literal request. Cover:
+Briefly restate what you think the user is trying to achieve, what problem sits underneath the literal request, and any key assumptions that would change the work if wrong.
 
-- Goal: the outcome they want, not the action they named.
-- Underlying problem: why this request exists now.
-- Assumptions: what you are taking for granted about scope, context, or intent. Flag the ones that would change the work if wrong.
-- Success criterion: what observable result would show it is done and right.
+- **If the user only asked for a restatement** (e.g. "in your own words", "どう理解したかだけ教えて"), stop here and ask them to confirm or correct it.
 
 ## 2. Go deeper, not bigger
 
-Before rewriting, work out briefly:
+Before rewriting the prompt, work through four questions concisely:
 
-- What a top professional in this field would do here that the user did not ask for.
-- The rawest material they would start from (source data, logs, the actual code, primary docs) instead of an already digested summary.
-- The specific methods and tools they would use.
-- What, other than you or the user, would show the result is right (a test, a metric, a reproduction, an external reference).
+1. What would a top professional in this field do here that the user did not ask for?
+2. What is the rawest primary material they would start from (raw logs, source data, actual code, primary specs) instead of an already digested summary?
+3. What specific methods and tools would they use?
+4. What, other than you or the user, would prove the result is right (a test, metric, repro, external reference)?
 
 Deeper means sharper and better evidenced, not more scope. Drop anything that only adds breadth.
 
 ## 3. Rewritten prompt
 
-Write a self-contained prompt, in a fenced block, that states:
+Rewrite the user's prompt in a single fenced block to ask for exactly that — concise and directly usable, not a bloated specification document. Have the rewritten prompt instruct the agent to:
+- prototype any choice an experiment can settle and recommend an option based on what it observed,
+- leave product or preference choices that no experiment can settle to the user.
 
-- Outcome: the sharpened goal and the success criterion.
-- Inputs: the raw material to start from.
-- Approach: the methods and tools from step 2.
-- Verification: the independent check the agent must run and report.
-- Experiments: prototype any choice an experiment can settle and recommend an option from what was observed; leave product or preference choices no experiment can settle to the user.
-- Constraints and out of scope: what must not change and what to leave alone.
-
-Then stop. Ask the user to confirm or correct the restatement, or to use the rewritten prompt as is.
+Then stop and let the user confirm, adjust, or run the rewritten prompt.
 
 Adapted from pstack (MIT, Lauren Tan); see LICENSE.pstack.
-
-$ARGUMENTS

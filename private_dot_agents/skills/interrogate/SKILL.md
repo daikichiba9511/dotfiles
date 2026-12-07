@@ -1,49 +1,49 @@
 ---
 name: interrogate
-description: "Use for a heavy adversarial review of a diff, PR, or plan: several independent subagents with different lenses (and models when available) try to break it, and only findings proven by a reproducing run, failing test, or concrete trace survive. Trigger on \"interrogate\", \"adversarial review\", \"try to break this\", \"stress test this PR\", \"tear this apart\", or a high-stakes change the user wants hardened. Do not use for a normal single-pass review (code-review), a security audit (security-review), or mapping what outside the diff could break (blast-radius)."
+description: "Run an adversarial multi-subagent review of a diff, PR, or design: independent adversaries try to break it, and only findings proven by a real run survive. Use for /interrogate, \"adversarial review\", \"try to break this\", or \"stress test this PR\"."
+disable-model-invocation: true
 ---
 
 # Interrogate
 
-Independent adversaries try to break a change or design. A finding survives only with proof. Report findings; never fix them. Answer in the user's language.
+Independent adversaries try to break a change or design. A finding survives only when a run proves it. Report verified findings; never apply fixes. Answer in the user's language.
 
-## Frame
+If the harness cannot spawn subagents (or, in Codex, the user has not asked for them), say so and stop rather than simulating multiple adversaries inline.
 
-- Scope: what the user names. Otherwise the branch diff from its merge base with main, including uncommitted changes.
-- Intent: restate in your own words what the change must do, from the user's message, commits, and PR description. If the intent is unclear, ask before fanning out — adversaries cannot break an intent nobody stated.
+## 1. Frame
 
-## Fan out
+- **Scope**: what the user names. Otherwise the branch diff from its merge base with the base branch, including uncommitted changes.
+- **Intent**: restate in your own words what the change must do, from the user's message, commits, and PR description. If intent is unclear, ask before fanning out — adversaries cannot break an intent nobody stated.
 
-Spawn N independent subagents (default 3-4) in one message, running in parallel. Independence is the point:
+## 2. Fan out
 
-- Each gets a different lens, e.g. correctness and edge inputs; state, concurrency, and ordering; error paths and partial failure; contracts with callers, config, and data; intent mismatch (does it actually do what it claims, completely).
-- Vary the model per subagent if the harness lets you choose; otherwise vary only the lens.
-- Give every adversary the same scope, intent, and brief, but never another adversary's output or your own suspicions. A hypothesis handed over comes back "confirmed".
-- Each works in its own scratch location (a separate worktree or `/tmp/interrogate-<n>/`). Repro tests and scripts go there. The code under review must not change.
+Spawn N independent subagents (default 3–4) in one parallel batch. Independence is the point:
 
-Brief for each adversary (add its lens):
+- Assign each a distinct lens: (a) correctness and edge inputs, (b) state, concurrency, and ordering, (c) error paths and partial failure, (d) contracts with callers, config, and persisted data, or (e) intent mismatch.
+- Vary the model per adversary when the harness allows; otherwise vary only the lens.
+- Give every adversary the same scope, intent, and brief — **never** another adversary's output or your own suspicions. A hypothesis handed over comes back "confirmed".
+- Isolate each adversary in its own scratch worktree (prefer the harness's worktree isolation or `/tmp/interrogate-<n>/`) and **copy the scope's uncommitted changes into each worktree**. Repro scripts live there; never edit the original working tree.
 
-> Break this change. Your lens: <lens>. Prove each finding with a run against the real code: a failing test, a repro script, or command output showing the wrong behavior. For a plan or design, run a prototype or probe the current tree; when nothing can run, give a concrete trace (file:line steps from a specific input to the wrong outcome). Keep all repros in <scratch path>; do not edit the code under review. Report each finding with a title, the exact command (or trace), the output it printed, and the output the intent requires. Leave out anything you did not prove: style, naming, structure, and risks that need a future change to matter. No findings is a valid result.
+Brief for each adversary (insert its lens and scratch path):
 
-If an adversary returns nothing or fails, continue with the rest and note the dropout.
+> Break this change. Your lens: <lens>. Prove each finding with a run against the real code: a failing test, a repro script, or command output showing the wrong behavior. Only if reviewing a pure design/plan document with no runnable code, run a probe against the current tree or give an exact file:line trace from a concrete input to the wrong outcome. Keep all repros in <scratch path>; do not edit the code under review. Report each finding with a title, the exact command, its printed output, and the output the intent requires. Leave out anything you did not run: style, naming, structure, and risks requiring a future change. No findings is a valid result.
 
-## Verify
+If an adversary drops out, continue with the rest and record the dropout.
 
-Do this yourself; do not trust the reports' confidence.
+## 3. Verify
 
-1. Rerun each finding's command (or walk its trace against the code). Keep it only when the output shows the failure and the failure breaks the stated intent.
-2. Drop findings that do not reproduce, depend on a misread intent, or are unproven speculation. Keep plausible-but-unproven ones only under **Unproven**, never as findings.
-3. Merge findings that share a root cause; record which adversaries hit it. Independent hits on one root cause raise confidence.
-4. Keep every verified finding regardless of which adversary found it — adversaries find different failures, so do not pick one list.
+Do this yourself; never trust an adversary's confidence.
+
+1. Rerun each finding's exact command against the real code. Keep a finding only when the output reproduces the failure and the failure breaks the stated intent.
+2. **Drop the rest.** Do not list unproven speculation as findings; record only dropped counts and reasons.
+3. Merge findings sharing a root cause and record which adversaries hit it independently.
+4. Keep every verified finding across all adversaries (do not pick only one adversary's list).
 
 ## Output
 
 - **Intent**: the restatement.
-- **Findings**: ranked by severity. For each: title, the command or trace, its output, the expected output, how it breaks the intent, and which adversaries found it. Say "no verified findings" when none survive.
-- **Unproven**: one line each, with what proof is missing.
-- **Dropped**: per adversary, count and reason (did not reproduce, out of intent, style).
-- **Scratch**: where the repro files are, so the user can reuse or delete them.
+- **Findings** (ranked by severity): title, command, actual output, required output, how it breaks intent, and which adversaries found it. Say "no verified findings" when none survive.
+- **Dropped**: per adversary, count and reason (did not reproduce, unproven, out of intent, style), plus any dropouts.
+- **Scratch**: location of repro files so the user can reuse or remove them.
 
 Adapted from pstack (MIT, Lauren Tan); see LICENSE.pstack.
-
-$ARGUMENTS

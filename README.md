@@ -154,7 +154,8 @@ Codex では `$nnc-mode`、Claude Code と agy では `/nnc-mode` が共通の�
 
 | Skill | 主な用途 |
 | --- | --- |
-| [nnc-mode](private_dot_agents/skills/nnc-mode/SKILL.md) | ML 実験、API・バックエンド開発、インフラ変更、調査、レビュー、既存原稿の推敲。スキルを改訂するときは失敗例から新旧の振る舞いを比べる。 |
+| [nnc-mode](private_dot_agents/skills/nnc-mode/SKILL.md) | ML 実験、API・バックエンド開発（機能追加・不具合修正・高速化）、インフラ変更、データ移動、調査、レビュー。スキルを改訂するときは失敗例から新旧の振る舞いを比べる。 |
+| [japanese-tech-revise](private_dot_agents/skills/japanese-tech-revise/SKILL.md) | 既存の日本語技術文書・設計メモ・記事原稿の表記修正、推敲、構成の組み直し、レビュー。 |
 | [japanese-tech-generation](private_dot_agents/skills/japanese-tech-generation/SKILL.md) | メモや資料から、読み手に合わせて日本語の技術記事・設計文書・まとまった解説を新しく書く。 |
 | [explain-agent-work](private_dot_agents/skills/explain-agent-work/SKILL.md) | 直前の差分や実行結果を、図・具体例・理解を確かめる問題のある HTML 教材にする。 |
 
@@ -165,6 +166,18 @@ Codex では `$nnc-mode`、Claude Code と agy では `/nnc-mode` が共通の�
 agy の非対話レビューは `agy -p '/nnc-mode この差分をレビューして'` と呼べる。読み取り許可が必要な環境では、スキルと参照先の実パスに対する `read_file` を起動時の `--settings` で指定する。[Antigravity CLI permissions](https://antigravity.google/docs/permissions?tab=cli)
 
 スキルを改訂するときは、[失敗例を使った比較手順](private_dot_agents/skills/nnc-mode/playbooks/revise.md)に沿って、同じ依頼で改訂前後の判断を確かめる。
+
+### 明示起動で使う専門スキル（pstack 由来）
+
+いずれも明示起動専用（`disable-model-invocation: true` / Codex `allow_implicit_invocation: false`）。Codex では `$<name>`、Claude Code と agy では `/<name>` で直接呼べる（Antigravity 組み込み `/swarm` との衝突を避けるため、並列スライス実行は `fanout` にしている）。
+
+| Skill | 主な用途 |
+| --- | --- |
+| [blast-radius](private_dot_agents/skills/blast-radius/SKILL.md) | 差分外の波及破壊（呼び出し元・永続データ・設定・CI）を洗い出し、安全性が依存する1事実をコード実行で実証する。 |
+| [interrogate](private_dot_agents/skills/interrogate/SKILL.md) | 独立した複数サブエージェントで変更や設計を敵対的に攻撃し、再現実行で証明された指摘だけを残す。 |
+| [arena](private_dot_agents/skills/arena/SKILL.md) | 隔離 worktree で複数アプローチを競作し、ルーブリック採点と手作業の接ぎ木で最良の成果物を作る。 |
+| [fanout](private_dot_agents/skills/fanout/SKILL.md) | 独立スライスへの分割並列実行（またはレース実行）を行い、統合レポート・統合検証に集約する。 |
+| [sharpen](private_dot_agents/skills/sharpen/SKILL.md) | 着手前に依頼を自分の言葉で言い直し、スコープを広げずに深いプロンプトへ練り直す。 |
 
 ### 自己改善を頼むとき
 

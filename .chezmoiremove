@@ -49,3 +49,11 @@
 # Renamed to nnc-mode. Retire the common skill and agy's old slash command.
 .agents/skills/mle-mode
 .gemini/config/skills/mle-mode
+
+# Consolidated into nnc-mode or split into arena/fanout on 2026-12-07.
+.agents/skills/arena-swarm
+.agents/skills/how-why
+.agents/skills/engineering-principles
+.agents/skills/nnc-mode/playbooks/implement.md
+.agents/skills/nnc-mode/playbooks/write.md
+.agents/skills/nnc-mode/principles/writing.md
