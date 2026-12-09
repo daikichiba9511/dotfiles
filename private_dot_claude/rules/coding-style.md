@@ -1,16 +1,10 @@
-# Coding Style
+# コードの書き方
 
-## Comments
-- Express "what" through code. Comments explain "why" only.
-- If logic needs naming and explanation, extract into a function.
-- Add comments for non-obvious invariants, experimental assumptions, leakage prevention, reproducibility constraints, and intentional deviations from the straightforward implementation.
-- Do not add comments that merely restate the code, narrate each step, or become stale when names change.
-- When changing code, update or remove nearby comments in the same edit.
+コードを書く、直す、レビューするときの基準は、nnc-mode にだけ書く。ここには書かない (2 か所に書くと食い違うため)。
 
-## Connascence
-- Multiple return values: use structs (dataclass, etc.) instead of positional tuples.
-- Multiple arguments: prefer named arguments over positional.
+- 設計、失敗の扱い、コメントと制約の置き場所: `~/.agents/skills/nnc-mode/principles/engineering.md`
+- 言語ごとの指針: `~/.agents/skills/nnc-mode/languages/` (Python、TypeScript)
+- インフラの定義 (CDK、Terraform): `~/.agents/skills/nnc-mode/principles/infrastructure-code.md`
+- テスト: `~/.agents/skills/nnc-mode/principles/behavior-tests.md`
 
-## Functional Style
-- Prefer immutable. Minimize side effects.
-- Prefer generating new values over mutating state.
+nnc-mode を起動していないときも、コードを書く前に該当するファイルを読む。
