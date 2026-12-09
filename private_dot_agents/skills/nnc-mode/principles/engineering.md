@@ -1,6 +1,6 @@
 # 設計原則
 
-コードを使う側から「入力がどこで決まり、結果がどこに届くか」をたどる。実装時は対象言語の指針（[Python](../languages/python.md)・[TypeScript](../languages/typescript.md)）も開く。
+コードを使う側から「入力がどこで決まり、結果がどこに届くか」をたどる。実装時は対象言語の指針（[Python](../languages/python.md)・[TypeScript](../languages/typescript.md)）も開く。インフラの定義（CDK、Terraform）は [インフラの定義を宣言的に書く](infrastructure-code.md) にも従う。
 
 ## 1. 単位の切り方と層の数
 
