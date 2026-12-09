@@ -8,3 +8,5 @@
 - テスト: `~/.agents/skills/nnc-mode/principles/behavior-tests.md`
 
 nnc-mode を起動していないときも、コードを書く前に該当するファイルを読む。
+
+同じ案内を Codex の `~/.codex/AGENTS.md` の「Coding Standards」にも書いている。ファイルの場所を変えるときは両方を直す。

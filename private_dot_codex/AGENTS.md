@@ -28,6 +28,15 @@
 - When the user challenges an earlier conclusion or points out a misunderstanding, identify the disputed claim and the evidence that changes it before proposing a replacement plan.
 - Treat a correction as evidence to evaluate, not as an instruction to reverse position automatically. Revise only the conclusions affected by that evidence, and state any remaining uncertainty or disagreement.
 
+## Coding Standards
+
+- The coding standards live only in the nnc-mode skill. Before writing, changing, or reviewing code, read the relevant files even when nnc-mode is not active:
+  - Design, failure handling, and where to put constraints and comments: `~/.agents/skills/nnc-mode/principles/engineering.md`
+  - Language guides (Python, TypeScript): `~/.agents/skills/nnc-mode/languages/`
+  - Infrastructure definitions (CDK, Terraform): `~/.agents/skills/nnc-mode/principles/infrastructure-code.md`
+  - Tests: `~/.agents/skills/nnc-mode/principles/behavior-tests.md`
+- Do not restate these standards here or in other rules; two copies drift apart. The same pointer is in `~/.claude/rules/coding-style.md`. Update both when the files move.
+
 ## 日本語の文章方針
 
 - 意味関係を明確にするために必要な助詞と接続詞は省略しない。
