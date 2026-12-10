@@ -6,7 +6,7 @@
   footer: [TODO: トピック名],
   text-font: "BIZ UDPGothic",
   math-font: "New Computer Modern Math",
-  code-font: "HackGen35 Console NFJ",
+  code-font: "HackGen35 Console NF",
   text-size: 17pt,
 )
 #show: apply-palette

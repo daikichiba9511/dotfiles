@@ -8,7 +8,7 @@
 |---|---|
 | 日本語の本文 | BIZ UDPGothic |
 | 数式 | New Computer Modern Math |
-| コード | HackGen35 Console NFJ |
+| コード | HackGen35 Console NF |
 
 フォントが入っていないと Typst は警告を出して別のフォントで描画し、`check_deck.py` は失敗する。
 macOS では `brew install --cask font-biz-udpgothic font-hackgen-nerd` で入る。別のフォントに替える場合は、替えたことを依頼者に伝える。
