@@ -109,9 +109,33 @@ def _cmd_extend(args: argparse.Namespace) -> int:
         if sess.get("extended"):
             raise SystemExit("ctxguard: このセッションはすでに1回延長済みです（再延長不可）。")
         sess["extended"] = True
+
+        lock_pct = float(th["lock_ctx_pct"])
+        lock_toks = int(th["lock_ctx_tokens"])
+        lock_min = float(th["lock_active_minutes"]) + float(th["extend_active_minutes"])
+        lock_tools = int(th["lock_tool_calls"]) + int(th["extend_tool_calls"])
+
+        cur_pct = sess.get("ctx_pct")
+        cur_toks = int(sess.get("ctx_tokens") or 0)
+        cur_min = float(sess.get("active_seconds") or 0.0) / 60.0
+        cur_tools = int(sess.get("tool_calls") or 0)
+
+        pct_str = (
+            f"{max(0.0, lock_pct - float(cur_pct)):.1f}% left ({float(cur_pct):.1f}/{lock_pct:.0f}%)"
+            if isinstance(cur_pct, (int, float))
+            else f"- / {lock_pct:.0f}%"
+        )
+        tok_str = f"{max(0, lock_toks - cur_toks)} left ({cur_toks}/{lock_toks})"
+        min_str = f"{max(0.0, lock_min - cur_min):.1f}m left ({cur_min:.1f}/{lock_min:.0f}m)"
+        tool_str = f"{max(0, lock_tools - cur_tools)} left ({cur_tools}/{lock_tools})"
+
         print(
             f"Extended {harness}:{sid} once: +{th['extend_active_minutes']}m active time, "
             f"+{th['extend_tool_calls']} tool calls. (Context token cap and compaction lock remain enforced.)"
+        )
+        print(
+            f"Remaining until lock: ctx_pct={pct_str} | ctx_tokens={tok_str} | "
+            f"active={min_str} | tools={tool_str}"
         )
     return 0
 
@@ -177,7 +201,13 @@ def _cmd_job(args: argparse.Namespace) -> int:
         if not sess:
             raise SystemExit("ctxguard: セッション状態が存在しません。")
         jobs = sess.setdefault("running_external_jobs", [])
-        jobs.append({"job_id": args.job_id, "artifact_path": args.artifact_path, "status": args.status})
+        entry = {"job_id": args.job_id, "artifact_path": args.artifact_path, "status": args.status}
+        for idx, existing in enumerate(jobs):
+            if isinstance(existing, dict) and existing.get("job_id") == args.job_id:
+                jobs[idx] = {**existing, **entry}
+                print(f"Updated external job {args.job_id} ({args.status}) on {harness}:{sid}.")
+                return 0
+        jobs.append(entry)
         print(f"Registered external job {args.job_id} ({args.status}) on {harness}:{sid}.")
     return 0
 

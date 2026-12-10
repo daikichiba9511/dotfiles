@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .config import load_config
 from .store import load_latest_handoff, save_handoff
 
 # Commands that are purely text-emitting or trivial shell printing (blocked from command_ledger)
@@ -186,6 +189,179 @@ def collect_repo_state(repo_root: str, base_commit: str | None, requirements_tex
     }
 
 
+_PUEUE_STATUS_PRIORITY = {"running": 0, "paused": 1, "queued": 2, "stashed": 3}
+
+
+def _find_pueue_bin() -> str | None:
+    override = os.environ.get("CTXGUARD_PUEUE_BIN")
+    if override is not None:
+        return override if (override and os.path.isfile(override) and os.access(override, os.X_OK)) else None
+    found = shutil.which("pueue")
+    if found:
+        return found
+    for cand in (Path.home() / ".cargo" / "bin" / "pueue", Path.home() / ".local" / "bin" / "pueue"):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+def _normalize_pueue_status(raw_status: Any) -> tuple[str | None, str | None]:
+    """Normalize pueue v3/v4 task status into (status_name, enqueue_at)."""
+    if isinstance(raw_status, str):
+        low = raw_status.strip().lower()
+        if low in _PUEUE_STATUS_PRIORITY:
+            return (low, None)
+        return (None, None)
+    if isinstance(raw_status, dict) and raw_status:
+        key, val = next(iter(raw_status.items()))
+        low = str(key).strip().lower()
+        if low in _PUEUE_STATUS_PRIORITY:
+            enqueue_at = val.get("enqueue_at") if isinstance(val, dict) else None
+            return (low, str(enqueue_at) if enqueue_at else None)
+    return (None, None)
+
+
+def _normalize_pueue_group_status(raw_group: Any) -> str | None:
+    if not isinstance(raw_group, dict):
+        return None
+    st = raw_group.get("status")
+    if isinstance(st, str):
+        return st
+    if isinstance(st, dict) and st:
+        return str(next(iter(st.keys())))
+    return None
+
+
+def _pueue_task_log_artifact(task_id: str) -> str:
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg_data).expanduser() if xdg_data else Path.home() / ".local" / "share"
+    log_path = base / "pueue" / "task_logs" / f"{task_id}.log"
+    if log_path.is_file():
+        return str(log_path)
+    return f"pueue log {task_id}"
+
+
+def collect_pueue_jobs(repo_root: str, cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Snapshot active/queued pueue tasks belonging to repo_root (fail-open)."""
+    ext_cfg = (cfg or load_config()).get("external_jobs", {})
+    if not ext_cfg.get("pueue_enabled", True):
+        return []
+
+    pueue_bin = _find_pueue_bin()
+    if not pueue_bin:
+        return []
+
+    timeout = float(ext_cfg.get("pueue_timeout_seconds", 3))
+    max_tasks = max(1, int(ext_cfg.get("pueue_max_tasks", 20)))
+    include_scheduled_stashed = bool(ext_cfg.get("pueue_include_scheduled_stashed", True))
+
+    try:
+        res = subprocess.run(
+            [pueue_bin, "status", "--json", "status!=success status!=failed"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return []
+        payload = json.loads(res.stdout)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return []
+
+    if not isinstance(payload, dict):
+        return []
+    tasks = payload.get("tasks")
+    groups = payload.get("groups") if isinstance(payload.get("groups"), dict) else {}
+    if not isinstance(tasks, dict):
+        return []
+
+    norm_repo = os.path.realpath(repo_root)
+    repo_prefix = norm_repo.rstrip(os.sep) + os.sep
+    discovered: list[tuple[int, int, dict[str, Any]]] = []
+
+    for tid_key, task in tasks.items():
+        if not isinstance(task, dict):
+            continue
+        status_name, enqueue_at = _normalize_pueue_status(task.get("status"))
+        if not status_name:
+            continue
+        if status_name == "stashed" and (not include_scheduled_stashed or not enqueue_at):
+            continue
+
+        task_path_raw = task.get("path")
+        if not isinstance(task_path_raw, str) or not task_path_raw:
+            continue
+        try:
+            norm_task = os.path.realpath(task_path_raw)
+        except OSError:
+            continue
+        if norm_task != norm_repo and not norm_task.startswith(repo_prefix):
+            continue
+
+        raw_id = task.get("id", tid_key)
+        tid_str = str(raw_id)
+        try:
+            tid_num = int(raw_id)
+        except (TypeError, ValueError):
+            tid_num = -1
+
+        raw_cmd = str(task.get("command") or task.get("original_command") or "")
+        cleaned_cmd = sanitize_command(raw_cmd) or strip_shell_comments(raw_cmd)[:400]
+        raw_label = task.get("label")
+        label = " ".join(str(raw_label).split())[:120] if raw_label else None
+        group = str(task.get("group") or "default")
+        group_status = _normalize_pueue_group_status(groups.get(group))
+        deps = task.get("dependencies")
+        deps_list = [int(d) for d in deps if isinstance(d, int)] if isinstance(deps, list) else []
+
+        entry: dict[str, Any] = {
+            "job_id": f"pueue:{tid_str}",
+            "source": "pueue",
+            "status": status_name,
+            "artifact_path": _pueue_task_log_artifact(tid_str),
+            "group": group,
+        }
+        if group_status:
+            entry["group_status"] = group_status
+        if label:
+            entry["label"] = label
+        if cleaned_cmd:
+            entry["command"] = cleaned_cmd
+        if deps_list:
+            entry["dependencies"] = deps_list[:10]
+        if enqueue_at:
+            entry["enqueue_at"] = enqueue_at
+        if isinstance(task.get("start"), str) and task["start"]:
+            entry["started_at"] = task["start"]
+
+        discovered.append((_PUEUE_STATUS_PRIORITY[status_name], -tid_num, entry))
+
+    discovered.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in discovered[:max_tasks]]
+
+
+def _merge_external_jobs(
+    manual_jobs: list[dict[str, Any]],
+    pueue_jobs: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = [dict(j) for j in manual_jobs if isinstance(j, dict)]
+    by_id: dict[str, int] = {
+        str(j["job_id"]): idx for idx, j in enumerate(merged) if j.get("job_id")
+    }
+    for pj in pueue_jobs:
+        jid = str(pj.get("job_id") or "")
+        if jid and jid in by_id:
+            existing = merged[by_id[jid]]
+            manual_artifact = existing.get("artifact_path")
+            existing.update(pj)
+            if manual_artifact:
+                existing["artifact_path"] = manual_artifact
+        else:
+            merged.append(pj)
+    return merged
+
+
 def generate_handoff(session: dict[str, Any], stop_reason: str) -> tuple[dict[str, Any], Path]:
     """Generate a 100% machine-constructed handoff JSON (zero model-written prose)."""
     cwd = session.get("cwd") or os.getcwd()
@@ -235,7 +411,9 @@ def generate_handoff(session: dict[str, Any], stop_reason: str) -> tuple[dict[st
         check_receipts.append(rec_copy)
 
     failed_commands = list((session.get("failed_commands") or [])[-10:])
-    running_jobs = list(session.get("running_external_jobs") or [])
+    manual_jobs = list(session.get("running_external_jobs") or [])
+    pueue_jobs = collect_pueue_jobs(repo_root)
+    running_jobs = _merge_external_jobs(manual_jobs, pueue_jobs)
 
     # Mechanical open items (strictly enumerated, zero speculative hypotheses)
     open_items: list[dict[str, Any]] = []
@@ -247,8 +425,18 @@ def generate_handoff(session: dict[str, Any], stop_reason: str) -> tuple[dict[st
         if not r.get("stale") and r.get("exit_code", 0) != 0:
             open_items.append({"kind": "FAILING_CHECK", "cmd": r.get("cmd"), "exit_code": r.get("exit_code")})
     for job in running_jobs:
-        if job.get("status") == "running":
+        jstatus = str(job.get("status") or "").lower()
+        if jstatus == "running":
             open_items.append({"kind": "RUNNING_JOB", "job_id": job.get("job_id"), "artifact_path": job.get("artifact_path")})
+        elif jstatus in ("queued", "paused", "stashed"):
+            open_items.append(
+                {
+                    "kind": "QUEUED_JOB",
+                    "job_id": job.get("job_id"),
+                    "status": jstatus,
+                    "artifact_path": job.get("artifact_path"),
+                }
+            )
 
     now_iso = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
     handoff_id = f"hf_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{hashlib.sha256(f'{time.time_ns()}:{repo_root}'.encode()).hexdigest()[:6]}"
@@ -335,13 +523,33 @@ def render_resume_markdown(handoff: dict[str, Any]) -> str:
     if jobs:
         lines.extend(["", "## 6. 継続中の外部ジョブ"])
         for j in jobs:
-            lines.append(f"- `{j.get('job_id')}` status=`{j.get('status')}` artifact=`{j.get('artifact_path')}`")
+            parts = [f"`{j.get('job_id')}`", f"status=`{j.get('status')}`"]
+            if j.get("group"):
+                grp = str(j["group"])
+                gstat = j.get("group_status")
+                if gstat and str(gstat).lower() != "running":
+                    grp = f"{grp} ({gstat})"
+                parts.append(f"group=`{grp}`")
+            if j.get("label"):
+                parts.append(f"label=`{j['label']}`")
+            if j.get("dependencies"):
+                parts.append(f"deps=`{j['dependencies']}`")
+            if j.get("enqueue_at"):
+                parts.append(f"enqueue_at=`{j['enqueue_at']}`")
+            if j.get("artifact_path"):
+                parts.append(f"artifact=`{j['artifact_path']}`")
+            lines.append("- " + " ".join(parts))
+            if j.get("command"):
+                lines.append(f"  - cmd: `{str(j['command'])[:180]}`")
 
     open_items = handoff.get("open_items") or []
     if open_items:
         lines.extend(["", "## 7. 機械判定された未完了状態"])
         for oi in open_items:
-            lines.append(f"- `{oi.get('kind')}`: {oi.get('detail') or oi.get('cmd') or oi.get('job_id')}")
+            detail = oi.get("detail") or oi.get("cmd") or oi.get("job_id")
+            if oi.get("kind") == "QUEUED_JOB" and oi.get("status"):
+                detail = f"{detail} ({oi['status']})"
+            lines.append(f"- `{oi.get('kind')}`: {detail}")
 
     audit = handoff.get("audit_receipt")
     if isinstance(audit, dict):

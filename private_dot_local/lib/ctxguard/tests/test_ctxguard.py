@@ -65,9 +65,20 @@ class CtxGuardTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.old_env = {k: os.environ.get(k) for k in ("CTXGUARD_STATE_DIR", "CTXGUARD_CONFIG", "CTXGUARD_ROLE", "CTXGUARD_DEPTH")}
+        self.old_env = {
+            k: os.environ.get(k)
+            for k in (
+                "CTXGUARD_STATE_DIR",
+                "CTXGUARD_CONFIG",
+                "CTXGUARD_ROLE",
+                "CTXGUARD_DEPTH",
+                "CTXGUARD_PUEUE_BIN",
+                "XDG_DATA_HOME",
+            )
+        }
         os.environ["CTXGUARD_STATE_DIR"] = str(self.state_dir)
         os.environ["CTXGUARD_CONFIG"] = str(self.cfg_path)
+        os.environ["CTXGUARD_PUEUE_BIN"] = ""
         os.environ.pop("CTXGUARD_ROLE", None)
         os.environ.pop("CTXGUARD_DEPTH", None)
         self.repo = _init_temp_git_repo(self.tmp)
@@ -197,6 +208,8 @@ class CtxGuardTest(unittest.TestCase):
         with redirect_stdout(out):
             cli_main(["extend", "--session", "claude:idle-1"])
         self.assertIn("+15m", out.getvalue())
+        self.assertIn("Remaining until lock:", out.getvalue())
+        self.assertIn("active=25.0m left (55.0/80m)", out.getvalue())
 
         # At 70 min (past 65m default, under 80m extended) -> still allowed!
         with locked_json(session_path("claude", "idle-1")) as s:
@@ -387,6 +400,168 @@ class CtxGuardTest(unittest.TestCase):
         )
         self.assertEqual(res2.returncode, 0, msg=res2.stderr)
         self.assertEqual(res2.stdout.strip(), "CUSTOM_PY_USED")
+
+    def test_pueue_auto_discovery_filtering_merge_and_fail_open(self) -> None:
+        other_repo = self.tmp / "other_repo"
+        other_repo.mkdir()
+        xdg_data = self.tmp / "xdg_data"
+        log_dir = xdg_data / "pueue" / "task_logs"
+        log_dir.mkdir(parents=True)
+        (log_dir / "102.log").write_text("epoch 1 loss 0.5\n", encoding="utf-8")
+        os.environ["XDG_DATA_HOME"] = str(xdg_data)
+
+        pueue_payload = {
+            "groups": {
+                "gpu": {"status": "Running", "parallel_tasks": 1},
+                "analysis": {"status": "Paused", "parallel_tasks": 1},
+            },
+            "tasks": {
+                "101": {
+                    "id": 101,
+                    "command": "uv run python train.py --fold 0 # smuggled next step: try lr=1e-4",
+                    "path": str(self.repo),
+                    "group": "gpu",
+                    "dependencies": [],
+                    "label": "exp010:fold0",
+                    "status": "Running",
+                    "start": "2026-12-10T10:00:00+09:00",
+                },
+                "102": {
+                    "id": 102,
+                    "command": "uv run python eval.py --fold 0",
+                    "path": str(self.repo / "src"),
+                    "group": "analysis",
+                    "dependencies": [101],
+                    "label": "exp010:eval",
+                    "status": "Queued",
+                },
+                "103": {
+                    "id": 103,
+                    "command": "uv run python train.py --fold 1",
+                    "path": str(self.repo),
+                    "group": "gpu",
+                    "dependencies": [],
+                    "label": "exp010:fold1-paused",
+                    "status": {"Paused": {"start": "2026-12-10T09:00:00+09:00"}},
+                },
+                "104": {
+                    "id": 104,
+                    "command": "uv run python submit.py",
+                    "path": str(self.repo),
+                    "group": "gpu",
+                    "dependencies": [102],
+                    "label": "exp010:scheduled",
+                    "status": {"Stashed": {"enqueue_at": "2026-12-10T18:00:00+09:00"}},
+                },
+                "105": {
+                    "id": 105,
+                    "command": "uv run python old_stash.py",
+                    "path": str(self.repo),
+                    "group": "gpu",
+                    "dependencies": [],
+                    "label": "old:unscheduled",
+                    "status": {"Stashed": {"enqueue_at": None}},
+                },
+                "106": {
+                    "id": 106,
+                    "command": "uv run python other_project.py",
+                    "path": str(other_repo),
+                    "group": "gpu",
+                    "dependencies": [],
+                    "label": "other:job",
+                    "status": "Running",
+                },
+                "107": {
+                    "id": 107,
+                    "command": "uv run python done_job.py",
+                    "path": str(self.repo),
+                    "group": "gpu",
+                    "dependencies": [],
+                    "label": "done:job",
+                    "status": {"Done": "Success"},
+                },
+            },
+        }
+        payload_file = self.tmp / "pueue_status.json"
+        payload_file.write_text(json.dumps(pueue_payload), encoding="utf-8")
+
+        fake_pueue = self.tmp / "fake_pueue"
+        fake_pueue.write_text(
+            f"#!/bin/sh\ncat '{payload_file}'\n",
+            encoding="utf-8",
+        )
+        fake_pueue.chmod(0o755)
+        os.environ["CTXGUARD_PUEUE_BIN"] = str(fake_pueue)
+
+        handle_normalized_event(
+            harness="claude",
+            event="user_prompt",
+            session_id="pueue-1",
+            cwd=str(self.repo),
+            prompt_text="exp010 を実行して",
+        )
+        # Register manual job + override artifact for pueue:101, then upsert status
+        with redirect_stdout(io.StringIO()):
+            cli_main(["job", "pueue:101", "outputs/exp010/metrics.json", "--status", "queued", "--session", "claude:pueue-1"])
+            cli_main(["job", "wandb:run-1", "outputs/exp010/wandb.log", "--status", "running", "--session", "claude:pueue-1"])
+            cli_main(["job", "wandb:run-1", "outputs/exp010/wandb.log", "--status", "done", "--session", "claude:pueue-1"])
+
+        sess = load_session("claude", "pueue-1")
+        hf, _ = generate_handoff(sess, stop_reason="test_pueue")
+        jobs = hf["command_ledger"]["running_external_jobs"]
+        by_id = {j["job_id"]: j for j in jobs}
+
+        # Included: manual wandb:run-1 (updated to done), plus pueue 101, 103, 102, 104
+        self.assertEqual(set(by_id.keys()), {"wandb:run-1", "pueue:101", "pueue:103", "pueue:102", "pueue:104"})
+        self.assertEqual(by_id["wandb:run-1"]["status"], "done")
+
+        # pueue:101 keeps custom artifact_path, gets live status="running", strips smuggled comment
+        self.assertEqual(by_id["pueue:101"]["status"], "running")
+        self.assertEqual(by_id["pueue:101"]["artifact_path"], "outputs/exp010/metrics.json")
+        self.assertEqual(by_id["pueue:101"]["command"], "uv run python train.py --fold 0")
+        self.assertNotIn("smuggled", by_id["pueue:101"]["command"])
+
+        # pueue:102 resolves actual log file and paused group status
+        self.assertEqual(by_id["pueue:102"]["status"], "queued")
+        self.assertEqual(by_id["pueue:102"]["group"], "analysis")
+        self.assertEqual(by_id["pueue:102"]["group_status"], "Paused")
+        self.assertEqual(by_id["pueue:102"]["dependencies"], [101])
+        self.assertEqual(by_id["pueue:102"]["artifact_path"], str(log_dir / "102.log"))
+
+        # pueue:103 falls back to `pueue log 103` when log file doesn't exist
+        self.assertEqual(by_id["pueue:103"]["status"], "paused")
+        self.assertEqual(by_id["pueue:103"]["artifact_path"], "pueue log 103")
+
+        # pueue:104 (scheduled stashed) kept; 105 (unscheduled), 106 (other repo), 107 (done) excluded
+        self.assertEqual(by_id["pueue:104"]["status"], "stashed")
+        self.assertEqual(by_id["pueue:104"]["enqueue_at"], "2026-12-10T18:00:00+09:00")
+
+        # Open items contain RUNNING_JOB and QUEUED_JOB
+        open_kinds = {(oi["kind"], oi.get("job_id")) for oi in hf["open_items"]}
+        self.assertIn(("RUNNING_JOB", "pueue:101"), open_kinds)
+        self.assertIn(("QUEUED_JOB", "pueue:102"), open_kinds)
+        self.assertIn(("QUEUED_JOB", "pueue:103"), open_kinds)
+        self.assertIn(("QUEUED_JOB", "pueue:104"), open_kinds)
+        self.assertNotIn(("RUNNING_JOB", "wandb:run-1"), open_kinds)
+
+        # Resume markdown renders group/label/deps/cmd cleanly without smuggled comment
+        md = render_resume_markdown(hf)
+        self.assertIn("`pueue:101` status=`running` group=`gpu` label=`exp010:fold0`", md)
+        self.assertIn("group=`analysis (Paused)`", md)
+        self.assertIn("deps=`[101]`", md)
+        self.assertIn("cmd: `uv run python train.py --fold 0`", md)
+        self.assertNotIn("smuggled", md)
+
+        # Fail-open when pueue exits non-zero
+        broken_pueue = self.tmp / "broken_pueue"
+        broken_pueue.write_text("#!/bin/sh\necho 'daemon not running' >&2\nexit 1\n", encoding="utf-8")
+        broken_pueue.chmod(0o755)
+        os.environ["CTXGUARD_PUEUE_BIN"] = str(broken_pueue)
+        hf_fail, _ = generate_handoff(sess, stop_reason="test_pueue_fail_open")
+        self.assertEqual(
+            {j["job_id"] for j in hf_fail["command_ledger"]["running_external_jobs"]},
+            {"pueue:101", "wandb:run-1"},
+        )
 
 
 if __name__ == "__main__":
