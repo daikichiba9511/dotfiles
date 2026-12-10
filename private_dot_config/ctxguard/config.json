@@ -20,6 +20,11 @@
     "max_compactions": 2,
     "compaction_debounce_seconds": 120
   },
+  "handoff": {
+    "auto_resume_on_session_start": true,
+    "auto_resume_ttl_minutes": 30,
+    "auto_resume_max_chars": 8000
+  },
   "history_block": {
     "enabled": true,
     "explicit_skill_ttl_seconds": 1200,

@@ -178,6 +178,71 @@ func LoadLatestHandoff(repoRoot, branch string) map[string]any {
 	return readJSONMap(LatestHandoffPath(repoRoot, branch))
 }
 
+func AutoResumeStatePath(repoRoot, branch string) string {
+	return filepath.Join(WorkspaceDir(repoRoot, branch), "auto_resume.json")
+}
+
+func MarkPendingAutoResume(repoRoot, branch, handoffID, handoffPath, sourceHarness, sourceSessionID, reason string) error {
+	if repoRoot == "" || handoffID == "" {
+		return nil
+	}
+	now := float64(time.Now().UnixNano()) / 1e9
+	return LockedJSON(AutoResumeStatePath(repoRoot, branch), func(st map[string]any) error {
+		st["handoff_id"] = handoffID
+		st["handoff_path"] = handoffPath
+		st["source_harness"] = sourceHarness
+		st["source_session_id"] = sourceSessionID
+		st["reason"] = reason
+		st["created_at"] = now
+		st["consumed"] = false
+		st["consumed_by"] = ""
+		delete(st, "consumed_at")
+		return nil
+	})
+}
+
+func ConsumePendingAutoResume(repoRoot, branch, targetHarness, targetSessionID string, ttlMinutes, now float64) (map[string]any, string, bool) {
+	if repoRoot == "" {
+		return nil, "", false
+	}
+	if ttlMinutes <= 0 {
+		ttlMinutes = 30
+	}
+	var matchedID string
+	var ok bool
+	_ = LockedJSON(AutoResumeStatePath(repoRoot, branch), func(st map[string]any) error {
+		if len(st) == 0 || getBool(st, "consumed") {
+			return nil
+		}
+		hid := getString(st, "handoff_id")
+		if hid == "" {
+			return nil
+		}
+		srcSID := getString(st, "source_session_id")
+		if srcSID != "" && targetSessionID != "" && srcSID == targetSessionID {
+			return nil
+		}
+		createdAt := getFloat(st, "created_at")
+		if createdAt <= 0 || (now-createdAt) > ttlMinutes*60.0 {
+			return nil
+		}
+		st["consumed"] = true
+		st["consumed_by"] = targetHarness + ":" + targetSessionID
+		st["consumed_at"] = now
+		matchedID = hid
+		ok = true
+		return nil
+	})
+	if !ok {
+		return nil, "", false
+	}
+	hf := LoadLatestHandoff(repoRoot, branch)
+	if hf == nil {
+		return nil, "", false
+	}
+	return hf, matchedID, true
+}
+
 func SaveAuditVerdict(auditID string, verdict map[string]any) (string, error) {
 	path := filepath.Join(GetStateDir(), "audits", SanitizeID(auditID), "verdict.json")
 	if err := atomicWriteJSON(path, verdict); err != nil {

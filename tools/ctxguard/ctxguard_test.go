@@ -1224,3 +1224,118 @@ func TestCompactAutoRecoveryAndHumanUnlockInLockMode(t *testing.T) {
 		t.Fatalf("expected unlocked session to continue without re-locking, got %+v", dAfterUnl)
 	}
 }
+
+func TestAutoResumeOnSessionStartAcrossHarnessesAndGuards(t *testing.T) {
+	tmp, repo := setupTestEnv(t)
+	cfgPath := filepath.Join(tmp, "config.json")
+	cfg := map[string]any{
+		"thresholds": map[string]any{
+			"enforcement":                 "warn",
+			"warn_ctx_pct":                60,
+			"lock_ctx_pct":                75,
+			"hard_lock_ctx_pct":           85,
+			"warn_ctx_tokens":             120000,
+			"lock_ctx_tokens":             160000,
+			"hard_lock_ctx_tokens":        200000,
+			"warn_active_minutes":         150,
+			"lock_active_minutes":         210,
+			"warn_tool_calls":             300,
+			"lock_tool_calls":             400,
+			"drain_max_tool_calls":        30,
+			"drain_max_active_minutes":    15,
+			"active_gap_cap_seconds":      300,
+			"extend_active_minutes":       30,
+			"extend_tool_calls":           60,
+			"lock_on_compaction":          true,
+			"max_compactions":             2,
+			"compaction_debounce_seconds": 120,
+		},
+		"handoff": map[string]any{
+			"auto_resume_on_session_start": true,
+			"auto_resume_ttl_minutes":      30,
+			"auto_resume_max_chars":        8000,
+		},
+	}
+	b, _ := json.Marshal(cfg)
+	_ = os.WriteFile(cfgPath, b, 0o644)
+
+	// 1) Agy: Stop saves handoff -> new conversation SessionStart auto-injects once (with user_markdown)
+	tr := filepath.Join(tmp, "agy_ar.jsonl")
+	_ = os.WriteFile(tr, []byte(`{"created_at":"2026-12-10T01:00:00Z","input_tokens":180000}`+"\n"), 0o644)
+	HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_invocation", InvocationNum: 0, SessionID: "old-agy", Cwd: repo, TranscriptPath: tr, PromptText: "Train Fold 3 model",
+	})
+	var outStop bytes.Buffer
+	runAgyHook("Stop", map[string]any{"conversationId": "old-agy", "cwd": repo, "transcriptPath": tr}, &outStop)
+
+	var outStartAgy bytes.Buffer
+	runAgyHook("SessionStart", map[string]any{"conversationId": "new-agy", "cwd": repo}, &outStartAgy)
+	var resAgy map[string]any
+	if err := json.Unmarshal(outStartAgy.Bytes(), &resAgy); err != nil {
+		t.Fatalf("invalid agy SessionStart json: %s", outStartAgy.String())
+	}
+	steps := getMapSlice(resAgy, "injectSteps")
+	if len(steps) == 0 {
+		t.Fatalf("expected injectSteps on new agy SessionStart, got: %s", outStartAgy.String())
+	}
+	sm := getMap(steps[0], "systemMessage")
+	if !strings.Contains(getString(sm, "systemMessage"), "AUTO-RESUME") || !strings.Contains(getString(sm, "systemMessage"), "Train Fold 3 model") {
+		t.Fatalf("expected AUTO-RESUME with raw requirement, got: %+v", sm)
+	}
+	if !strings.Contains(getString(getMap(sm, "metadata"), "user_markdown"), "ctxguard auto-resume") {
+		t.Fatalf("expected user_markdown notice, got: %+v", sm)
+	}
+
+	// Consumed: a second new session must NOT inject the same handoff again
+	var outStartAgy2 bytes.Buffer
+	runAgyHook("SessionStart", map[string]any{"conversationId": "new-agy-2", "cwd": repo}, &outStartAgy2)
+	if strings.TrimSpace(outStartAgy2.String()) != "{}" {
+		t.Fatalf("expected empty {} after handoff already consumed, got: %s", outStartAgy2.String())
+	}
+
+	// 2) Claude: manual `ctxguard handoff` -> compact SessionStart skips -> clear SessionStart injects!
+	var outHf, errHf bytes.Buffer
+	if rc := runCLI([]string{"handoff", "--session", "agy:old-agy"}, strings.NewReader(""), &outHf, &errHf); rc != 0 {
+		t.Fatalf("manual handoff failed: rc=%d err=%s", rc, errHf.String())
+	}
+	var outClCompact, errClCompact bytes.Buffer
+	runClaudeHook("SessionStart", map[string]any{"session_id": "cl-compact", "cwd": repo, "source": "compact"}, &outClCompact, &errClCompact)
+	if strings.TrimSpace(outClCompact.String()) != "" {
+		t.Fatalf("expected compact SessionStart to skip auto-resume, got: %s", outClCompact.String())
+	}
+	var outClClear, errClClear bytes.Buffer
+	runClaudeHook("SessionStart", map[string]any{"session_id": "cl-clear", "cwd": repo, "source": "clear"}, &outClClear, &errClClear)
+	var resCl map[string]any
+	if err := json.Unmarshal(outClClear.Bytes(), &resCl); err != nil {
+		t.Fatalf("invalid claude SessionStart json: %s", outClClear.String())
+	}
+	hsoCl := getMap(resCl, "hookSpecificOutput")
+	if getString(hsoCl, "hookEventName") != "SessionStart" || !strings.Contains(getString(hsoCl, "additionalContext"), "Train Fold 3 model") {
+		t.Fatalf("expected Claude SessionStart auto-resume, got: %s", outClClear.String())
+	}
+
+	// 3) Codex: SessionStart (source=clear) injects additionalContext; expired TTL is ignored
+	runCLI([]string{"handoff", "--session", "agy:old-agy"}, strings.NewReader(""), &outHf, &errHf)
+	var outCdx, errCdx bytes.Buffer
+	runCodexHook("SessionStart", map[string]any{"session_id": "cdx-clear", "cwd": repo, "source": "clear"}, &outCdx, &errCdx)
+	var resCdx map[string]any
+	if err := json.Unmarshal(outCdx.Bytes(), &resCdx); err != nil {
+		t.Fatalf("invalid codex SessionStart json: %s", outCdx.String())
+	}
+	if !strings.Contains(getString(getMap(resCdx, "hookSpecificOutput"), "additionalContext"), "AUTO-RESUME") {
+		t.Fatalf("expected Codex SessionStart auto-resume, got: %s", outCdx.String())
+	}
+
+	// Expired TTL (> 30m) must NOT auto-resume
+	runCLI([]string{"handoff", "--session", "agy:old-agy"}, strings.NewReader(""), &outHf, &errHf)
+	repoRoot, branch := ResolveRepoInfo(repo)
+	_ = LockedJSON(AutoResumeStatePath(repoRoot, branch), func(st map[string]any) error {
+		st["created_at"] = float64(time.Now().Unix()) - 3600
+		return nil
+	})
+	var outExpired bytes.Buffer
+	runAgyHook("SessionStart", map[string]any{"conversationId": "expired-agy", "cwd": repo}, &outExpired)
+	if strings.TrimSpace(outExpired.String()) != "{}" {
+		t.Fatalf("expected empty {} for expired auto-resume TTL, got: %s", outExpired.String())
+	}
+}

@@ -86,6 +86,23 @@ func runAgyHook(eventName string, payload map[string]any, stdout io.Writer) int 
 
 	out := map[string]any{}
 	switch normEvent {
+	case "session_start":
+		if decision.Action == "warn_once" && decision.SystemNotice != "" {
+			meta := map[string]any{"source": "ctxguard"}
+			if decision.UserMarkdown != "" {
+				meta["user_markdown"] = decision.UserMarkdown
+			}
+			out = map[string]any{
+				"injectSteps": []map[string]any{
+					{
+						"systemMessage": map[string]any{
+							"systemMessage": decision.SystemNotice,
+							"metadata":      meta,
+						},
+					},
+				},
+			}
+		}
 	case "pre_invocation":
 		if decision.Action == "deny" {
 			out = map[string]any{
@@ -185,6 +202,7 @@ func runClaudeHook(eventName string, payload map[string]any, stdout, stderr io.W
 		ToolName:       toolName,
 		ToolInput:      toolInput,
 		ToolOutput:     toolOutput,
+		SessionSource:  getString(payload, "source"),
 	})
 
 	if decision.Action == "deny" {
@@ -192,6 +210,16 @@ func runClaudeHook(eventName string, payload map[string]any, stdout, stderr io.W
 		return 2
 	}
 	if decision.Action == "warn_once" && decision.SystemNotice != "" {
+		if normEvent == "session_start" {
+			b, _ := marshalJSONCompact(map[string]any{
+				"hookSpecificOutput": map[string]any{
+					"hookEventName":     "SessionStart",
+					"additionalContext": decision.SystemNotice,
+				},
+			})
+			_, _ = stdout.Write(append(b, '\n'))
+			return 0
+		}
 		if normEvent == "user_prompt" {
 			b, _ := marshalJSONCompact(map[string]any{
 				"hookSpecificOutput": map[string]any{
@@ -258,7 +286,19 @@ func runCodexHook(eventName string, payload map[string]any, stdout, stderr io.Wr
 		ToolName:       toolName,
 		ToolInput:      toolInput,
 		ToolOutput:     toolOutput,
+		SessionSource:  getString(payload, "source"),
 	})
+
+	if normEvent == "session_start" && decision.Action == "warn_once" && decision.SystemNotice != "" {
+		b, _ := marshalJSONCompact(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":     "SessionStart",
+				"additionalContext": decision.SystemNotice,
+			},
+		})
+		_, _ = stdout.Write(append(b, '\n'))
+		return 0
+	}
 
 	if normEvent == "pre_tool" && decision.Action == "deny" {
 		b, _ := marshalJSONCompact(map[string]any{

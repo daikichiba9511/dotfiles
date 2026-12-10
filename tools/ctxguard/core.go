@@ -23,6 +23,7 @@ type HookDecision struct {
 	Action       string // "allow" | "warn_once" | "deny"
 	Reason       string
 	SystemNotice string
+	UserMarkdown string
 	State        string
 }
 
@@ -37,6 +38,7 @@ type NormalizedEvent struct {
 	ToolInput      map[string]any
 	ToolOutput     map[string]any
 	InvocationNum  int
+	SessionSource  string // SessionStart source: "startup" | "clear" | "resume" | "compact"
 }
 
 func parseISOTS(raw string) (float64, bool) {
@@ -654,9 +656,22 @@ func tryRecoverFromCompaction(session map[string]any, cfg Config, compactionReco
 }
 
 func saveHandoffForSession(session map[string]any, ev NormalizedEvent, reason string, recordMetric bool) string {
-	handoff, savedPath, _ := GenerateHandoff(session, reason)
+	handoff, savedPath, err := GenerateHandoff(session, reason)
+	hid := getString(handoff, "handoff_id")
 	session["handoff_path"] = savedPath
-	session["handoff_id"] = getString(handoff, "handoff_id")
+	session["handoff_id"] = hid
+	if err == nil && hid != "" {
+		repoRoot := getString(session, "repo_root")
+		branch := getString(session, "branch")
+		if repoRoot == "" {
+			cwd := getString(session, "cwd")
+			if cwd == "" {
+				cwd, _ = os.Getwd()
+			}
+			repoRoot, branch = ResolveRepoInfo(cwd)
+		}
+		_ = MarkPendingAutoResume(repoRoot, branch, hid, savedPath, ev.Harness, ev.SessionID, reason)
+	}
 	if recordMetric {
 		_ = AppendMetric(map[string]any{
 			"timestamp":        time.Now().Format(time.RFC3339),
@@ -819,6 +834,42 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 
 		// Auto-recover from context-limit lock/drain/handoff after a successful compaction drops tokens below threshold
 		tryRecoverFromCompaction(session, cfg, compactionRecorded)
+
+		// Auto-inject fresh unconsumed handoff on SessionStart (e.g. after /clear or new conversation)
+		if ev.Event == "session_start" && cfg.Handoff.AutoResumeOnSessionStart {
+			src := strings.ToLower(strings.TrimSpace(ev.SessionSource))
+			if src != "compact" && src != "resume" {
+				repoRoot := getString(session, "repo_root")
+				branch := getString(session, "branch")
+				if repoRoot == "" {
+					cwd := getString(session, "cwd")
+					if cwd == "" {
+						cwd, _ = os.Getwd()
+					}
+					repoRoot, branch = ResolveRepoInfo(cwd)
+				}
+				if hf, hid, ok := ConsumePendingAutoResume(repoRoot, branch, ev.Harness, ev.SessionID, cfg.Handoff.AutoResumeTTLMinutes, now); ok {
+					md := RenderResumeMarkdown(hf)
+					maxChars := cfg.Handoff.AutoResumeMaxChars
+					if maxChars <= 0 {
+						maxChars = 8000
+					}
+					if len([]rune(md)) > maxChars {
+						md = truncateRunes(md, maxChars) + "\n\n... (truncated; run `ctxguard resume` for full sheet)"
+					}
+					notice := "[ctxguard AUTO-RESUME] 直前のセッションで保存されたクリーン引き継ぎ事実シートを自動読み込みしました。以下の客観事実と実コードからゼロベースで作業を引き継いでください。\n\n" + md
+					userMD := fmt.Sprintf("🔄 **ctxguard auto-resume**: 直前の引き継ぎ (`%s`) を自動読み込みしました。このまま続きの指示を入力できます。", hid)
+					session["resumed_from_handoff_id"] = hid
+					decision = HookDecision{
+						Action:       "warn_once",
+						SystemNotice: notice,
+						UserMarkdown: userMD,
+						State:        getString(session, "state"),
+					}
+					return nil
+				}
+			}
+		}
 
 		isEnforceLock := cfg.Thresholds.Enforcement == "lock" && !getBool(session, "lock_bypassed")
 

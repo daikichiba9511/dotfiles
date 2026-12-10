@@ -303,12 +303,19 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				return herr
 			}
 			sess["handoff_path"] = saved
-			sess["handoff_id"] = getString(hf, "handoff_id")
+			hid := getString(hf, "handoff_id")
+			sess["handoff_id"] = hid
+			repoRoot := getString(sess, "repo_root")
+			branch := getString(sess, "branch")
+			if repoRoot == "" {
+				repoRoot, branch = ResolveRepoInfo(cwd)
+			}
+			_ = MarkPendingAutoResume(repoRoot, branch, hid, saved, harness, sid, "manual_handoff")
 			if doLock {
 				sess["state"] = "LOCKED"
 				sess["lock_reason"] = "manual_handoff"
 			}
-			_, _ = fmt.Fprintf(stdout, "Saved mechanical handoff: %s (%s)\n", saved, getString(hf, "handoff_id"))
+			_, _ = fmt.Fprintf(stdout, "Saved mechanical handoff: %s (%s)\n", saved, hid)
 			return nil
 		})
 		if errMsg != "" {

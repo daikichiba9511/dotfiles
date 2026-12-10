@@ -28,6 +28,12 @@ type ThresholdsConfig struct {
 	CompactionDebounceSeconds float64 `json:"compaction_debounce_seconds"`
 }
 
+type HandoffConfig struct {
+	AutoResumeOnSessionStart bool    `json:"auto_resume_on_session_start"`
+	AutoResumeTTLMinutes     float64 `json:"auto_resume_ttl_minutes"`
+	AutoResumeMaxChars       int     `json:"auto_resume_max_chars"`
+}
+
 type HistoryBlockConfig struct {
 	Enabled                 bool     `json:"enabled"`
 	ExplicitSkillTTLSeconds float64  `json:"explicit_skill_ttl_seconds"`
@@ -56,6 +62,7 @@ type AuditorConfig struct {
 
 type Config struct {
 	Thresholds   ThresholdsConfig   `json:"thresholds"`
+	Handoff      HandoffConfig      `json:"handoff"`
 	HistoryBlock HistoryBlockConfig `json:"history_block"`
 	ExternalJobs ExternalJobsConfig `json:"external_jobs"`
 	Auditor      AuditorConfig      `json:"auditor"`
@@ -83,6 +90,11 @@ func DefaultConfig() Config {
 			LockOnCompaction:          true,
 			MaxCompactions:            2,
 			CompactionDebounceSeconds: 120,
+		},
+		Handoff: HandoffConfig{
+			AutoResumeOnSessionStart: true,
+			AutoResumeTTLMinutes:     30,
+			AutoResumeMaxChars:       8000,
 		},
 		HistoryBlock: HistoryBlockConfig{
 			Enabled:                 true,
