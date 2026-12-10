@@ -1,0 +1,4 @@
+interface:
+  display_name: "トピック理解スライド"
+  short_description: "トピックを調べ、論点から各論へ進む出典付きの日本語スライドを Typst で作る"
+  default_prompt: "$topic-learning-slides で、このトピックを調べ、論点の全体像から各論へ進む出典付きの理解用スライドを作ってください。"

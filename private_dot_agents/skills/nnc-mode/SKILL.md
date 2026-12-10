@@ -40,6 +40,7 @@ description: "API・バックエンドの設計・実装・不具合修正・高
 - 既存の日本語原稿を推敲・レビューする → [japanese-tech-revise](../japanese-tech-revise/SKILL.md)
 - メモから日本語の技術記事や解説を新しく書く → [japanese-tech-generation](../japanese-tech-generation/SKILL.md)
 - 直前の実装・測定を図と確認問題のある教材にする → [explain-agent-work](../explain-agent-work/SKILL.md)
+- トピックを調べて、論点から各論へ進む理解用スライド (Typst/Polylux) にする → [topic-learning-slides](../topic-learning-slides/SKILL.md)
 - 実験メモや開発の引き継ぎ文書を整えるときは [日本語技術文書の判断基準](../japanese-tech-revise/references/writing-principles.md) を参照する。
 
 ### 明示依頼時のみ相対パスで開く専門スキル
