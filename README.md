@@ -193,7 +193,10 @@ agy の非対話レビューは `agy -p '/nnc-mode この差分をレビュー�
 
 Codex CLI・Claude Code・Antigravity (`agy`) すべてに共通フックを接続し、長期セッションによる劣化（Context Rot）と過去履歴検索によるノイズ混入を防ぐ。本体は Go 単一バイナリ（[`tools/ctxguard/`](tools/ctxguard/)）として `chezmoi apply` 時に `~/.local/bin/ctxguard` へ自動ビルドされ、設定は [`~/.config/ctxguard/config.json`](private_dot_config/ctxguard/config.json)、状態と引き継ぎはリポジトリ外の `~/.local/state/ctxguard/` に保存される。
 
-- **デフォルト上限（OR 条件）**: 警告 `60% / 200k tok / アクティブ120分 / 220 tool calls`、強制ロック `75% / 280k tok / アクティブ180分 / 300 tool calls / 初回 Compaction`（イベント間隔は5分キャップのため夜間放置では進まない）。
+- **デフォルト上限（OR 条件・2段構え）**:
+  - 警告 (`WARNED`): `60% / 200k tok / アクティブ120分 / 220 tool calls`
+  - 着地フェーズ (`DRAINING` → ターン終了時に `LOCKED`): `75% / 280k tok / アクティブ180分 / 300 tool calls`（自走ターン中に到達した場合は即打ち切りせず着地指示を1回注入し、`Stop` または次ターン開始時にロック＋ハンドオフ保存）
+  - 非常停止（即 `LOCKED`）: `85% / 340k tok / 初回 Compaction / DRAINING 開始後さらに +30 tool calls または +15分`（イベント間隔は5分キャップのため夜間放置では進まない）
 - **完全機械引き継ぎ**: ロック時に旧モデルへ1文字も書かせず、ユーザーの元要件原文・リポジトリ状態・参照ファイル・鮮度 (`stale`) 判定付き検証コマンド記録・対象リポジトリ配下で実行中／待機中の `pueue` ジョブを機械生成する（次アクション提案は一切引き継がない）。
 - **過去ログ遮断**: 通常セッションでは過去トランスクリプト読取を遮断し、人間が明示起動した `/reflect`・`/automate-me`（または `ctxguard allow-history`）のみ20分間許可する。
 - **成果物限定チェック**: `ctxguard check` で `.git` やメモを除外した純粋な成果物差分・生要件・先行テスト結果だけをツールなしの異ベンダー監査モデルへ渡し、忖度・修正提案なしで不整合事実だけを検証する。

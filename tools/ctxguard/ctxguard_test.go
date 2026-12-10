@@ -41,18 +41,22 @@ func setupTestEnv(t *testing.T) (string, string) {
 	cfgPath := filepath.Join(tmp, "config.json")
 	cfg := map[string]any{
 		"thresholds": map[string]any{
-			"warn_ctx_pct":           55,
-			"lock_ctx_pct":           70,
-			"warn_ctx_tokens":        120000,
-			"lock_ctx_tokens":        160000,
-			"warn_active_minutes":    50,
-			"lock_active_minutes":    65,
-			"warn_tool_calls":        120,
-			"lock_tool_calls":        150,
-			"active_gap_cap_seconds": 300,
-			"extend_active_minutes":  15,
-			"extend_tool_calls":      30,
-			"lock_on_compaction":     true,
+			"warn_ctx_pct":             55,
+			"lock_ctx_pct":             70,
+			"hard_lock_ctx_pct":        85,
+			"warn_ctx_tokens":          120000,
+			"lock_ctx_tokens":          160000,
+			"hard_lock_ctx_tokens":     200000,
+			"warn_active_minutes":      50,
+			"lock_active_minutes":      65,
+			"warn_tool_calls":          120,
+			"lock_tool_calls":          150,
+			"drain_max_tool_calls":     30,
+			"drain_max_active_minutes": 15,
+			"active_gap_cap_seconds":   300,
+			"extend_active_minutes":    15,
+			"extend_tool_calls":        30,
+			"lock_on_compaction":       true,
 		},
 	}
 	b, _ := json.Marshal(cfg)
@@ -189,27 +193,83 @@ func TestClaudePreCompactLocksAndBlocks(t *testing.T) {
 func TestCodexTokenCountAndDenySchema(t *testing.T) {
 	tmp, repo := setupTestEnv(t)
 	tr := filepath.Join(tmp, "rollout-codex-1.jsonl")
+	// Soft limit exceeded mid-turn (182k >= 160k, < 200k hard limit) -> DRAINING, not hard-denied mid-turn
 	line := `{"timestamp":"2026-12-10T01:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":182000,"cached_input_tokens":100000,"output_tokens":1200,"total_tokens":183200},"model_context_window":258400}}}` + "\n"
 	if err := os.WriteFile(tr, []byte(line), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var out, errBuf bytes.Buffer
+	var outPre, errBuf bytes.Buffer
 	rc := runCodexHook("PreToolUse", map[string]any{
 		"session_id":      "cdx-1",
 		"cwd":             repo,
 		"transcript_path": tr,
 		"tool_name":       "Bash",
 		"tool_input":      map[string]any{"command": "pytest"},
-	}, &out, &errBuf)
-	if rc != 0 {
-		t.Fatalf("rc=%d", rc)
+	}, &outPre, &errBuf)
+	if rc != 0 || strings.TrimSpace(outPre.String()) != "" {
+		t.Fatalf("expected allow (DRAINING) on mid-turn soft limit, rc=%d out=%q", rc, outPre.String())
+	}
+
+	// PostToolUse injects DRAIN guidance once via hookSpecificOutput.additionalContext
+	var outPost, errPost bytes.Buffer
+	rcPost := runCodexHook("PostToolUse", map[string]any{
+		"session_id":      "cdx-1",
+		"cwd":             repo,
+		"transcript_path": tr,
+		"tool_name":       "Bash",
+		"tool_input":      map[string]any{"command": "pytest"},
+		"tool_output":     map[string]any{"exit_code": 0},
+	}, &outPost, &errPost)
+	if rcPost != 0 {
+		t.Fatalf("rcPost=%d", rcPost)
+	}
+	var resPost map[string]any
+	if err := json.Unmarshal(outPost.Bytes(), &resPost); err != nil {
+		t.Fatalf("invalid PostToolUse json: %s", outPost.String())
+	}
+	hsoPost := getMap(resPost, "hookSpecificOutput")
+	if getString(hsoPost, "hookEventName") != "PostToolUse" || !strings.Contains(getString(hsoPost, "additionalContext"), "DRAIN") {
+		t.Fatalf("expected PostToolUse DRAIN additionalContext, got: %s", outPost.String())
+	}
+
+	// Second PostToolUse must not duplicate DRAIN notice
+	var outPost2, errPost2 bytes.Buffer
+	runCodexHook("PostToolUse", map[string]any{
+		"session_id":      "cdx-1",
+		"cwd":             repo,
+		"transcript_path": tr,
+		"tool_name":       "Bash",
+		"tool_input":      map[string]any{"command": "pytest"},
+		"tool_output":     map[string]any{"exit_code": 0},
+	}, &outPost2, &errPost2)
+	if strings.TrimSpace(outPost2.String()) != "" {
+		t.Fatalf("expected no duplicate PostToolUse notice, got: %s", outPost2.String())
+	}
+
+	// Stop locks the draining session; subsequent PreToolUse returns deny schema
+	var outStop, errStop bytes.Buffer
+	runCodexHook("Stop", map[string]any{"session_id": "cdx-1", "cwd": repo, "transcript_path": tr}, &outStop, &errStop)
+	if sess := LoadSession("codex", "cdx-1"); getString(sess, "state") != "LOCKED" {
+		t.Fatalf("expected LOCKED after Stop, got %+v", sess)
+	}
+
+	var outDeny, errDeny bytes.Buffer
+	rcDeny := runCodexHook("PreToolUse", map[string]any{
+		"session_id":      "cdx-1",
+		"cwd":             repo,
+		"transcript_path": tr,
+		"tool_name":       "Bash",
+		"tool_input":      map[string]any{"command": "pytest"},
+	}, &outDeny, &errDeny)
+	if rcDeny != 0 {
+		t.Fatalf("rcDeny=%d", rcDeny)
 	}
 	var res map[string]any
-	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
-		t.Fatalf("invalid json: %s", out.String())
+	if err := json.Unmarshal(outDeny.Bytes(), &res); err != nil {
+		t.Fatalf("invalid json: %s", outDeny.String())
 	}
 	if getString(getMap(res, "hookSpecificOutput"), "permissionDecision") != "deny" {
-		t.Fatalf("expected deny, got: %s", out.String())
+		t.Fatalf("expected deny, got: %s", outDeny.String())
 	}
 }
 
@@ -261,9 +321,14 @@ func TestOvernightIdleCappedAndExtendOnlyAddsTime(t *testing.T) {
 		s["ctx_tokens"] = 161000
 		return nil
 	})
-	decLock := HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "pre_tool", SessionID: "idle-1", Cwd: repo, ToolName: "Read", ToolInput: map[string]any{"file_path": "src/auth.py"}})
-	if decLock.Action != "deny" {
-		t.Fatalf("expected deny at 161k tokens even when extended, got %+v", decLock)
+	// Soft token cap mid-turn enters DRAINING (even when extended); next user turn locks immediately
+	decDrain := HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "pre_tool", SessionID: "idle-1", Cwd: repo, ToolName: "Read", ToolInput: map[string]any{"file_path": "src/auth.py"}})
+	if decDrain.Action != "allow" || decDrain.State != "DRAINING" {
+		t.Fatalf("expected allow/DRAINING at 161k tokens mid-turn, got %+v", decDrain)
+	}
+	decLock := HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "user_prompt", SessionID: "idle-1", Cwd: repo, PromptText: "Next turn"})
+	if decLock.Action != "deny" || decLock.State != "LOCKED" {
+		t.Fatalf("expected deny/LOCKED at turn boundary at 161k tokens even when extended, got %+v", decLock)
 	}
 }
 
@@ -559,5 +624,207 @@ func TestPueueAutoDiscoveryFilteringMergeAndFailOpen(t *testing.T) {
 	failJobs := getMapSlice(getMap(hfFail, "command_ledger"), "running_external_jobs")
 	if len(failJobs) != 2 {
 		t.Fatalf("expected only 2 manual jobs on fail-open, got %+v", failJobs)
+	}
+}
+
+func TestAgyMidTurnDrainingAndStopLock(t *testing.T) {
+	tmp, repo := setupTestEnv(t)
+	tr := filepath.Join(tmp, "agy_drain.jsonl")
+	_ = os.WriteFile(tr, []byte(`{"created_at":"2026-12-10T01:00:00Z","input_tokens":50000}`+"\n"), 0o644)
+
+	// Start turn (invocationNum=0) under threshold
+	var out0 bytes.Buffer
+	runAgyHook("PreInvocation", map[string]any{
+		"conversationId": "agy-drain-1",
+		"invocationNum":  0,
+		"cwd":            repo,
+		"transcriptPath": tr,
+		"lastUserInput":  "Implement feature X end-to-end",
+	}, &out0)
+	if strings.TrimSpace(out0.String()) != "{}" {
+		t.Fatalf("expected empty {} at turn start, got: %s", out0.String())
+	}
+
+	// Cross soft token limit (165k >= 160k, < 200k hard limit) mid-turn
+	f, err := os.OpenFile(tr, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"created_at":"2026-12-10T01:05:00Z","input_tokens":165000}` + "\n")
+	_ = f.Close()
+
+	// PreToolUse mid-turn must NOT hard-cut; enters DRAINING
+	var outTool bytes.Buffer
+	runAgyHook("PreToolUse", map[string]any{
+		"conversationId": "agy-drain-1",
+		"cwd":            repo,
+		"transcriptPath": tr,
+		"toolCall":       map[string]any{"name": "edit_file", "args": map[string]any{"Path": "src/auth.py"}},
+	}, &outTool)
+	var resTool map[string]any
+	_ = json.Unmarshal(outTool.Bytes(), &resTool)
+	if getString(resTool, "decision") != "allow" {
+		t.Fatalf("expected allow during DRAINING, got: %s", outTool.String())
+	}
+	if badge := agyStatuslineTap(map[string]any{"conversationId": "agy-drain-1"}); !strings.HasPrefix(badge, "DRAIN(") {
+		t.Fatalf("expected DRAIN(...) badge, got: %q", badge)
+	}
+
+	// Mid-turn follow-up PreInvocation (invocationNum=1) injects DRAIN notice once without terminating
+	var outInv1 bytes.Buffer
+	runAgyHook("PreInvocation", map[string]any{
+		"conversationId": "agy-drain-1",
+		"invocationNum":  1,
+		"cwd":            repo,
+		"transcriptPath": tr,
+		"lastUserInput":  "Implement feature X end-to-end",
+	}, &outInv1)
+	var resInv1 map[string]any
+	_ = json.Unmarshal(outInv1.Bytes(), &resInv1)
+	if getString(resInv1, "terminationBehavior") != "" {
+		t.Fatalf("expected no terminate during mid-turn DRAINING, got: %s", outInv1.String())
+	}
+	steps1 := getMapSlice(resInv1, "injectSteps")
+	if len(steps1) == 0 || !strings.Contains(getString(getMap(steps1[0], "systemMessage"), "systemMessage"), "[ctxguard DRAIN]") {
+		t.Fatalf("expected [ctxguard DRAIN] injectSteps, got: %s", outInv1.String())
+	}
+
+	// Next mid-turn follow-up PreInvocation (invocationNum=2) must NOT re-inject
+	var outInv2 bytes.Buffer
+	runAgyHook("PreInvocation", map[string]any{
+		"conversationId": "agy-drain-1",
+		"invocationNum":  2,
+		"cwd":            repo,
+		"transcriptPath": tr,
+		"lastUserInput":  "Implement feature X end-to-end",
+	}, &outInv2)
+	if strings.TrimSpace(outInv2.String()) != "{}" {
+		t.Fatalf("expected empty {} on second mid-turn invocation, got: %s", outInv2.String())
+	}
+
+	// Stop hook transitions DRAINING -> LOCKED and saves mechanical handoff
+	var outStop bytes.Buffer
+	runAgyHook("Stop", map[string]any{
+		"conversationId": "agy-drain-1",
+		"cwd":            repo,
+		"transcriptPath": tr,
+	}, &outStop)
+	sess := LoadSession("agy", "agy-drain-1")
+	if getString(sess, "state") != "LOCKED" || getString(sess, "handoff_path") == "" {
+		t.Fatalf("expected LOCKED with handoff after Stop, got: %+v", sess)
+	}
+
+	// Next user turn (invocationNum=0) must terminate
+	var outNext bytes.Buffer
+	runAgyHook("PreInvocation", map[string]any{
+		"conversationId": "agy-drain-1",
+		"invocationNum":  0,
+		"cwd":            repo,
+		"transcriptPath": tr,
+		"lastUserInput":  "Another task",
+	}, &outNext)
+	var resNext map[string]any
+	_ = json.Unmarshal(outNext.Bytes(), &resNext)
+	if getString(resNext, "terminationBehavior") != "terminate" {
+		t.Fatalf("expected terminate on next turn after Stop lock, got: %s", outNext.String())
+	}
+}
+
+func TestDrainSafetyValvesAndHardLock(t *testing.T) {
+	_, repo := setupTestEnv(t)
+
+	// 1) Drain tool call safety valve (+30 tools) triggers hard lock mid-turn
+	HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "session_start", SessionID: "sv-tools", Cwd: repo})
+	_ = LockedJSON(SessionPath("agy", "sv-tools"), func(s map[string]any) error {
+		s["tool_calls"] = 150
+		return nil
+	})
+	d1 := HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "pre_tool", SessionID: "sv-tools", Cwd: repo, ToolName: "read_file"})
+	if d1.Action != "allow" || d1.State != "DRAINING" {
+		t.Fatalf("expected allow/DRAINING at 150 tools, got %+v", d1)
+	}
+	_ = LockedJSON(SessionPath("agy", "sv-tools"), func(s map[string]any) error {
+		s["tool_calls"] = 180 // +30 tools since drain started at 150
+		return nil
+	})
+	d2 := HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "pre_tool", SessionID: "sv-tools", Cwd: repo, ToolName: "read_file"})
+	if d2.Action != "deny" || d2.State != "LOCKED" || !strings.Contains(d2.Reason, "drain_tool_calls") {
+		t.Fatalf("expected hard deny on drain tool safety valve, got %+v", d2)
+	}
+
+	// 2) Drain active minutes safety valve (+15m) triggers hard lock mid-turn
+	HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "session_start", SessionID: "sv-time", Cwd: repo})
+	_ = LockedJSON(SessionPath("claude", "sv-time"), func(s map[string]any) error {
+		s["active_seconds"] = 66.0 * 60.0
+		return nil
+	})
+	dt1 := HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "pre_tool", SessionID: "sv-time", Cwd: repo, ToolName: "Read"})
+	if dt1.Action != "allow" || dt1.State != "DRAINING" {
+		t.Fatalf("expected allow/DRAINING at 66m, got %+v", dt1)
+	}
+	_ = LockedJSON(SessionPath("claude", "sv-time"), func(s map[string]any) error {
+		s["active_seconds"] = 82.0 * 60.0 // +16m since drain started
+		return nil
+	})
+	dt2 := HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "pre_tool", SessionID: "sv-time", Cwd: repo, ToolName: "Read"})
+	if dt2.Action != "deny" || dt2.State != "LOCKED" || !strings.Contains(dt2.Reason, "drain_active_min") {
+		t.Fatalf("expected hard deny on drain active_min safety valve, got %+v", dt2)
+	}
+
+	// 3) Hard token ceiling (200k) triggers immediate hard lock mid-turn without DRAINING
+	HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "session_start", SessionID: "sv-hard", Cwd: repo})
+	_ = LockedJSON(SessionPath("agy", "sv-hard"), func(s map[string]any) error {
+		s["ctx_tokens"] = 205000
+		return nil
+	})
+	dh := HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "pre_invocation", InvocationNum: 3, SessionID: "sv-hard", Cwd: repo})
+	if dh.Action != "deny" || dh.State != "LOCKED" || !strings.Contains(dh.Reason, "hard_ctx_tokens") {
+		t.Fatalf("expected immediate hard deny at 205k tokens, got %+v", dh)
+	}
+}
+
+func TestClaudePostToolDrainNoticeAndExtendClearsTimeDrain(t *testing.T) {
+	_, repo := setupTestEnv(t)
+	HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "session_start", SessionID: "cl-drain", Cwd: repo})
+	_ = LockedJSON(SessionPath("claude", "cl-drain"), func(s map[string]any) error {
+		s["active_seconds"] = 66.0 * 60.0 // > 65m soft lock
+		return nil
+	})
+
+	// Mid-turn PostToolUse delivers DRAIN notice via hookSpecificOutput.additionalContext
+	var outPost, errPost bytes.Buffer
+	rc := runClaudeHook("PostToolUse", map[string]any{
+		"session_id": "cl-drain",
+		"cwd":        repo,
+		"tool_name":  "Read",
+		"tool_input": map[string]any{"file_path": "src/auth.py"},
+	}, &outPost, &errPost)
+	if rc != 0 {
+		t.Fatalf("rc=%d err=%s", rc, errPost.String())
+	}
+	var resPost map[string]any
+	if err := json.Unmarshal(outPost.Bytes(), &resPost); err != nil {
+		t.Fatalf("invalid json: %s", outPost.String())
+	}
+	hso := getMap(resPost, "hookSpecificOutput")
+	if getString(hso, "hookEventName") != "PostToolUse" || !strings.Contains(getString(hso, "additionalContext"), "[ctxguard DRAIN]") {
+		t.Fatalf("expected Claude PostToolUse DRAIN notice, got: %s", outPost.String())
+	}
+
+	// Human runs `ctxguard extend` (+15m -> 80m) while DRAINING on time -> clears DRAINING back to WARNED
+	var outExt, errExt bytes.Buffer
+	rcExt := runCLI([]string{"extend", "--session", "claude:cl-drain"}, strings.NewReader(""), &outExt, &errExt)
+	if rcExt != 0 {
+		t.Fatalf("extend failed: rc=%d err=%s", rcExt, errExt.String())
+	}
+	if sess := LoadSession("claude", "cl-drain"); getString(sess, "state") != "WARNED" {
+		t.Fatalf("expected WARNED after extend clears time drain, got %+v", sess)
+	}
+
+	// Stop should NOT lock now because extend cleared the soft limit
+	var outStop, errStop bytes.Buffer
+	runClaudeHook("Stop", map[string]any{"session_id": "cl-drain", "cwd": repo}, &outStop, &errStop)
+	if sess := LoadSession("claude", "cl-drain"); getString(sess, "state") == "LOCKED" {
+		t.Fatalf("expected session to remain unlocked after extend, got %+v", sess)
 	}
 }

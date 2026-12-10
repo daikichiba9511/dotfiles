@@ -36,6 +36,7 @@ type NormalizedEvent struct {
 	ToolName       string
 	ToolInput      map[string]any
 	ToolOutput     map[string]any
+	InvocationNum  int
 }
 
 func parseISOTS(raw string) (float64, bool) {
@@ -431,13 +432,58 @@ func recordPostToolTelemetry(session map[string]any, toolName string, toolInput,
 	}
 }
 
-func checkThresholds(session map[string]any, cfg Config) (string, string) {
+type ThresholdCheck struct {
+	WarnReason     string
+	SoftLockReason string
+	HardLockReason string
+}
+
+func effectiveHardLockBounds(th ThresholdsConfig) (float64, int) {
+	hardPct := th.HardLockCtxPct
+	if hardPct < th.LockCtxPct {
+		hardPct = th.LockCtxPct
+	}
+	hardToks := th.HardLockCtxTokens
+	if hardToks < th.LockCtxTokens {
+		hardToks = th.LockCtxTokens
+	}
+	return hardPct, hardToks
+}
+
+func canDeliverNotice(harness, event string) bool {
+	if harness == "agy" {
+		return event == "pre_invocation"
+	}
+	return event == "user_prompt" || event == "post_tool"
+}
+
+func hasNotice(delivered []string, key string) bool {
+	for _, n := range delivered {
+		if n == key {
+			return true
+		}
+	}
+	return false
+}
+
+func removeNotice(delivered []string, key string) []string {
+	out := make([]string, 0, len(delivered))
+	for _, n := range delivered {
+		if n != key {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func checkThresholds(session map[string]any, cfg Config) ThresholdCheck {
 	th := cfg.Thresholds
 	extended := getBool(session, "extended")
 
 	ctxPct, hasPct := getFloatOK(session, "ctx_pct")
 	ctxTokens := getInt(session, "ctx_tokens")
-	activeMin := getFloat(session, "active_seconds") / 60.0
+	activeSec := getFloat(session, "active_seconds")
+	activeMin := activeSec / 60.0
 	toolCalls := getInt(session, "tool_calls")
 
 	lockActiveMin := th.LockActiveMinutes
@@ -446,39 +492,71 @@ func checkThresholds(session map[string]any, cfg Config) (string, string) {
 		lockActiveMin += th.ExtendActiveMinutes
 		lockTools += th.ExtendToolCalls
 	}
+	hardPct, hardToks := effectiveHardLockBounds(th)
 
-	// LOCK checks (token ceiling and compaction are NEVER extended)
+	var res ThresholdCheck
+
+	// HARD LOCK checks (immediate stop even mid-turn; never extended)
 	if th.LockOnCompaction && getBool(session, "compaction_detected") {
-		return "", "compaction_detected"
+		res.HardLockReason = "compaction_detected"
+	} else if hasPct && ctxPct >= hardPct {
+		res.HardLockReason = fmt.Sprintf("hard_ctx_pct=%.1f%%>=%.0f%%", ctxPct, hardPct)
+	} else if ctxTokens >= hardToks {
+		res.HardLockReason = fmt.Sprintf("hard_ctx_tokens=%d>=%d", ctxTokens, hardToks)
+	} else if getString(session, "state") == "DRAINING" {
+		usedDrainTools := toolCalls - getInt(session, "drain_started_tool_calls")
+		usedDrainMin := (activeSec - getFloat(session, "drain_started_active_seconds")) / 60.0
+		if th.DrainMaxToolCalls > 0 && usedDrainTools >= th.DrainMaxToolCalls {
+			res.HardLockReason = fmt.Sprintf("drain_tool_calls=+%d>=+%d", usedDrainTools, th.DrainMaxToolCalls)
+		} else if th.DrainMaxActiveMinutes > 0 && usedDrainMin >= th.DrainMaxActiveMinutes {
+			res.HardLockReason = fmt.Sprintf("drain_active_min=+%.1fm>=+%.0fm", usedDrainMin, th.DrainMaxActiveMinutes)
+		}
 	}
+
+	// SOFT LOCK checks (trigger DRAINING mid-turn; lock at turn boundary/Stop)
 	if hasPct && ctxPct >= th.LockCtxPct {
-		return "", fmt.Sprintf("ctx_pct=%.1f%%>=%.0f%%", ctxPct, th.LockCtxPct)
-	}
-	if ctxTokens >= th.LockCtxTokens {
-		return "", fmt.Sprintf("ctx_tokens=%d>=%d", ctxTokens, th.LockCtxTokens)
-	}
-	if activeMin >= lockActiveMin {
-		return "", fmt.Sprintf("active_min=%.1f>=%.0fm", activeMin, lockActiveMin)
-	}
-	if toolCalls >= lockTools {
-		return "", fmt.Sprintf("tool_calls=%d>=%d", toolCalls, lockTools)
+		res.SoftLockReason = fmt.Sprintf("ctx_pct=%.1f%%>=%.0f%%", ctxPct, th.LockCtxPct)
+	} else if ctxTokens >= th.LockCtxTokens {
+		res.SoftLockReason = fmt.Sprintf("ctx_tokens=%d>=%d", ctxTokens, th.LockCtxTokens)
+	} else if activeMin >= lockActiveMin {
+		res.SoftLockReason = fmt.Sprintf("active_min=%.1f>=%.0fm", activeMin, lockActiveMin)
+	} else if toolCalls >= lockTools {
+		res.SoftLockReason = fmt.Sprintf("tool_calls=%d>=%d", toolCalls, lockTools)
 	}
 
 	// WARN checks
 	if hasPct && ctxPct >= th.WarnCtxPct {
-		return fmt.Sprintf("ctx_pct=%.1f%%>=%.0f%%", ctxPct, th.WarnCtxPct), ""
-	}
-	if ctxTokens >= th.WarnCtxTokens {
-		return fmt.Sprintf("ctx_tokens=%d>=%d", ctxTokens, th.WarnCtxTokens), ""
-	}
-	if activeMin >= th.WarnActiveMinutes {
-		return fmt.Sprintf("active_min=%.1f>=%.0fm", activeMin, th.WarnActiveMinutes), ""
-	}
-	if toolCalls >= th.WarnToolCalls {
-		return fmt.Sprintf("tool_calls=%d>=%d", toolCalls, th.WarnToolCalls), ""
+		res.WarnReason = fmt.Sprintf("ctx_pct=%.1f%%>=%.0f%%", ctxPct, th.WarnCtxPct)
+	} else if ctxTokens >= th.WarnCtxTokens {
+		res.WarnReason = fmt.Sprintf("ctx_tokens=%d>=%d", ctxTokens, th.WarnCtxTokens)
+	} else if activeMin >= th.WarnActiveMinutes {
+		res.WarnReason = fmt.Sprintf("active_min=%.1f>=%.0fm", activeMin, th.WarnActiveMinutes)
+	} else if toolCalls >= th.WarnToolCalls {
+		res.WarnReason = fmt.Sprintf("tool_calls=%d>=%d", toolCalls, th.WarnToolCalls)
 	}
 
-	return "", ""
+	return res
+}
+
+func lockSessionWithHandoff(session map[string]any, ev NormalizedEvent, lockReason string) string {
+	session["state"] = "LOCKED"
+	session["lock_reason"] = lockReason
+	handoff, savedPath, _ := GenerateHandoff(session, lockReason)
+	session["handoff_path"] = savedPath
+	session["handoff_id"] = getString(handoff, "handoff_id")
+	_ = AppendMetric(map[string]any{
+		"timestamp":       time.Now().Format(time.RFC3339),
+		"harness":         ev.Harness,
+		"session_id":      ev.SessionID,
+		"stop_reason":     lockReason,
+		"peak_ctx_tokens": getInt(session, "max_seen_ctx_tokens"),
+		"ctx_pct":         session["ctx_pct"],
+		"active_min":      math.Round((getFloat(session, "active_seconds")/60.0)*10.0) / 10.0,
+		"tool_calls":      getInt(session, "tool_calls"),
+		"extended":        getBool(session, "extended"),
+		"handoff_id":      getString(handoff, "handoff_id"),
+	})
+	return savedPath
 }
 
 func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
@@ -610,28 +688,36 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 			return nil
 		}
 
-		warnReason, lockReason := checkThresholds(session, cfg)
-		if lockReason != "" {
-			session["state"] = "LOCKED"
-			session["lock_reason"] = lockReason
-			handoff, savedPath, _ := GenerateHandoff(session, lockReason)
-			session["handoff_path"] = savedPath
-			session["handoff_id"] = getString(handoff, "handoff_id")
-			_ = AppendMetric(map[string]any{
-				"timestamp":       time.Now().Format(time.RFC3339),
-				"harness":         ev.Harness,
-				"session_id":      ev.SessionID,
-				"stop_reason":     lockReason,
-				"peak_ctx_tokens": getInt(session, "max_seen_ctx_tokens"),
-				"ctx_pct":         session["ctx_pct"],
-				"active_min":      math.Round((getFloat(session, "active_seconds")/60.0)*10.0) / 10.0,
-				"tool_calls":      getInt(session, "tool_calls"),
-				"extended":        getBool(session, "extended"),
-				"handoff_id":      getString(handoff, "handoff_id"),
-			})
-			msg := fmt.Sprintf("ctxguard: 寿命上限 (%s) に到達したためセッションをロックし、機械生成ハンドオフを保存しました (%s)。 旧セッションでの継続・Compaction は禁止です。新セッションで `ctxguard resume`（監査は `ctxguard check`）を使ってください。",
-				lockReason, savedPath)
+		tc := checkThresholds(session, cfg)
+		isTurnStart := ev.Event == "user_prompt" || (ev.Event == "pre_invocation" && ev.InvocationNum == 0)
+		isDraining := getString(session, "state") == "DRAINING"
+
+		// Hard lock: immediate stop even mid-turn (compaction, hard token/pct ceiling, or drain safety valve)
+		if tc.HardLockReason != "" {
+			savedPath := lockSessionWithHandoff(session, ev, tc.HardLockReason)
+			msg := fmt.Sprintf("ctxguard: 非常停止上限 (%s) に到達したためセッションをロックし、機械生成ハンドオフを保存しました (%s)。 旧セッションでの継続・Compaction は禁止です。新セッションで `ctxguard resume`（監査は `ctxguard check`）を使ってください。",
+				tc.HardLockReason, savedPath)
 			if ev.Event == "pre_tool" || ev.Event == "user_prompt" || ev.Event == "pre_invocation" || ev.Event == "pre_compact" {
+				decision = HookDecision{Action: "deny", Reason: msg, State: "LOCKED"}
+				return nil
+			}
+			decision = HookDecision{Action: "allow", State: "LOCKED"}
+			return nil
+		}
+
+		// Turn boundary lock: lock on new user turn or at Stop when soft limit reached / draining
+		if (isTurnStart || ev.Event == "stop") && (tc.SoftLockReason != "" || isDraining) {
+			lockReason := tc.SoftLockReason
+			if lockReason == "" {
+				lockReason = getString(session, "drain_reason")
+			}
+			if lockReason == "" {
+				lockReason = "drain_complete"
+			}
+			savedPath := lockSessionWithHandoff(session, ev, lockReason)
+			if isTurnStart {
+				msg := fmt.Sprintf("ctxguard: 寿命上限 (%s) に到達したためセッションをロックし、機械生成ハンドオフを保存しました (%s)。 旧セッションでの継続・Compaction は禁止です。新セッションで `ctxguard resume`（監査は `ctxguard check`）を使ってください。",
+					lockReason, savedPath)
 				decision = HookDecision{Action: "deny", Reason: msg, State: "LOCKED"}
 				return nil
 			}
@@ -646,20 +732,48 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 			}
 		}
 
-		if warnReason != "" {
+		// Mid-turn soft lock -> DRAINING (allow current turn to wrap up cleanly; lock on Stop/next turn)
+		if tc.SoftLockReason != "" || isDraining {
+			if !isDraining {
+				session["state"] = "DRAINING"
+				session["drain_reason"] = tc.SoftLockReason
+				session["drain_started_at"] = now
+				session["drain_started_active_seconds"] = getFloat(session, "active_seconds")
+				session["drain_started_tool_calls"] = getInt(session, "tool_calls")
+			}
+			delivered := getStringSlice(session, "delivered_notices")
+			if !hasNotice(delivered, "DRAIN") && canDeliverNotice(ev.Harness, ev.Event) {
+				delivered = append(delivered, "DRAIN")
+				session["delivered_notices"] = delivered
+				drainReason := tc.SoftLockReason
+				if drainReason == "" {
+					drainReason = getString(session, "drain_reason")
+				}
+				remTools := cfg.Thresholds.DrainMaxToolCalls - (getInt(session, "tool_calls") - getInt(session, "drain_started_tool_calls"))
+				if remTools < 0 {
+					remTools = 0
+				}
+				remMin := cfg.Thresholds.DrainMaxActiveMinutes - ((getFloat(session, "active_seconds") - getFloat(session, "drain_started_active_seconds")) / 60.0)
+				if remMin < 0 {
+					remMin = 0
+				}
+				hardPct, hardToks := effectiveHardLockBounds(cfg.Thresholds)
+				notice := fmt.Sprintf("[ctxguard DRAIN] セッション上限に到達しました (%s)。 新規タスクや大規模変更には着手せず、進行中の作業を整合する状態まで仕上げて検証・結果報告を行い、このターンを終了してください。 このターン終了時に自動ロック＋機械ハンドオフを保存します（着地猶予上限: 残り %d tool calls / %.0f分 / ハード上限 %.0f%%・%d tokens・Compaction時は即停止）。",
+					drainReason, remTools, remMin, hardPct, hardToks)
+				decision = HookDecision{Action: "warn_once", SystemNotice: notice, State: "DRAINING"}
+				return nil
+			}
+			decision = HookDecision{Action: "allow", State: "DRAINING"}
+			return nil
+		}
+
+		if tc.WarnReason != "" {
 			session["state"] = "WARNED"
 			delivered := getStringSlice(session, "delivered_notices")
-			hasWarn := false
-			for _, n := range delivered {
-				if n == "WARN" {
-					hasWarn = true
-					break
-				}
-			}
-			if !hasWarn && (ev.Event == "user_prompt" || ev.Event == "pre_invocation") {
+			if !hasNotice(delivered, "WARN") && canDeliverNotice(ev.Harness, ev.Event) {
 				delivered = append(delivered, "WARN")
 				session["delivered_notices"] = delivered
-				notice := fmt.Sprintf("[ctxguard WARN] セッション上限に近づいています (%s)。 新しい大規模変更に着手せず、現在の作業を検証・区切りよく着地させてください。 上限到達時は自動ロック＋機械ハンドオフ生成となります。", warnReason)
+				notice := fmt.Sprintf("[ctxguard WARN] セッション上限に近づいています (%s)。 新しい大規模変更に着手せず、現在の作業を検証・区切りよく着地させてください。 上限到達時は着地フェーズ（ターン終了時に自動ロック＋機械ハンドオフ生成）へ移行します。", tc.WarnReason)
 				decision = HookDecision{Action: "warn_once", SystemNotice: notice, State: "WARNED"}
 				return nil
 			}

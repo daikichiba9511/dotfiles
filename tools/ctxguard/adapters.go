@@ -81,6 +81,7 @@ func runAgyHook(eventName string, payload map[string]any, stdout io.Writer) int 
 		ToolName:       toolName,
 		ToolInput:      toolInput,
 		ToolOutput:     toolOutput,
+		InvocationNum:  getInt(payload, "invocationNum"),
 	})
 
 	out := map[string]any{}
@@ -190,15 +191,27 @@ func runClaudeHook(eventName string, payload map[string]any, stdout, stderr io.W
 		_, _ = fmt.Fprintln(stderr, decision.Reason)
 		return 2
 	}
-	if normEvent == "user_prompt" && decision.Action == "warn_once" && decision.SystemNotice != "" {
-		b, _ := marshalJSONCompact(map[string]any{
-			"hookSpecificOutput": map[string]any{
-				"hookEventName":     "UserPromptSubmit",
-				"additionalContext": decision.SystemNotice,
-			},
-		})
-		_, _ = stdout.Write(append(b, '\n'))
-		return 0
+	if decision.Action == "warn_once" && decision.SystemNotice != "" {
+		if normEvent == "user_prompt" {
+			b, _ := marshalJSONCompact(map[string]any{
+				"hookSpecificOutput": map[string]any{
+					"hookEventName":     "UserPromptSubmit",
+					"additionalContext": decision.SystemNotice,
+				},
+			})
+			_, _ = stdout.Write(append(b, '\n'))
+			return 0
+		}
+		if normEvent == "post_tool" {
+			b, _ := marshalJSONCompact(map[string]any{
+				"hookSpecificOutput": map[string]any{
+					"hookEventName":     "PostToolUse",
+					"additionalContext": decision.SystemNotice,
+				},
+			})
+			_, _ = stdout.Write(append(b, '\n'))
+			return 0
+		}
 	}
 	return 0
 }
@@ -259,6 +272,17 @@ func runCodexHook(eventName string, payload map[string]any, stdout, stderr io.Wr
 		return 0
 	}
 
+	if normEvent == "post_tool" && decision.Action == "warn_once" && decision.SystemNotice != "" {
+		b, _ := marshalJSONCompact(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":     "PostToolUse",
+				"additionalContext": decision.SystemNotice,
+			},
+		})
+		_, _ = stdout.Write(append(b, '\n'))
+		return 0
+	}
+
 	if normEvent == "user_prompt" {
 		if decision.Action == "deny" {
 			_, _ = fmt.Fprintln(stderr, decision.Reason)
@@ -295,6 +319,8 @@ func formatStatuslineBadge(harness, sessionID string) string {
 	switch state {
 	case "LOCKED":
 		return fmt.Sprintf("LOCK(%dm)", mins)
+	case "DRAINING":
+		return fmt.Sprintf("DRAIN(%dm)", mins)
 	case "WARNED":
 		return fmt.Sprintf("WARN(%dm)", mins)
 	default:

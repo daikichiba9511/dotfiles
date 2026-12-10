@@ -159,6 +159,21 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				return fmt.Errorf("abort")
 			}
 			sess["extended"] = true
+			if getString(sess, "state") == "DRAINING" {
+				tc := checkThresholds(sess, cfg)
+				if tc.SoftLockReason == "" {
+					if tc.WarnReason != "" {
+						sess["state"] = "WARNED"
+					} else {
+						sess["state"] = "ACTIVE"
+					}
+					delete(sess, "drain_reason")
+					delete(sess, "drain_started_at")
+					delete(sess, "drain_started_active_seconds")
+					delete(sess, "drain_started_tool_calls")
+					sess["delivered_notices"] = removeNotice(getStringSlice(sess, "delivered_notices"), "DRAIN")
+				}
+			}
 
 			lockPct := th.LockCtxPct
 			lockToks := th.LockCtxTokens
