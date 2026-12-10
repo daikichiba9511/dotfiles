@@ -41,7 +41,8 @@ func setupTestEnv(t *testing.T) (string, string) {
 	cfgPath := filepath.Join(tmp, "config.json")
 	cfg := map[string]any{
 		"thresholds": map[string]any{
-			"warn_ctx_pct":             55,
+			"enforcement":                 "lock",
+			"warn_ctx_pct":                55,
 			"lock_ctx_pct":             70,
 			"hard_lock_ctx_pct":        85,
 			"warn_ctx_tokens":          120000,
@@ -837,6 +838,7 @@ func TestMaxCompactionsMultiLapFinalLapPctGatingAndDebounce(t *testing.T) {
 	cfgPath := filepath.Join(tmp, "config.json")
 	cfg := map[string]any{
 		"thresholds": map[string]any{
+			"enforcement":                 "lock",
 			"warn_ctx_pct":                60,
 			"lock_ctx_pct":                75,
 			"hard_lock_ctx_pct":           85,
@@ -960,6 +962,7 @@ func TestAgyTokenDropCompactionMultiLapAnd1MAbsoluteCap(t *testing.T) {
 	cfgPath := filepath.Join(tmp, "config.json")
 	cfg := map[string]any{
 		"thresholds": map[string]any{
+			"enforcement":                 "lock",
 			"warn_ctx_pct":                60,
 			"lock_ctx_pct":                75,
 			"hard_lock_ctx_pct":           85,
@@ -1018,5 +1021,206 @@ func TestAgyTokenDropCompactionMultiLapAnd1MAbsoluteCap(t *testing.T) {
 	HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "pre_invocation", InvocationNum: 2, SessionID: "agy-drop", Cwd: repo, TranscriptPath: trDrop})
 	if sess := LoadSession("agy", "agy-drop"); sessionCompactionCount(sess) != 1 {
 		t.Fatalf("expected compaction_count to stay 1 after lap_max reset, got %d", sessionCompactionCount(sess))
+	}
+}
+
+func TestWarnEnforcementModeAutoHandoffNoBlockAndLegacyLockRescue(t *testing.T) {
+	tmp, repo := setupTestEnv(t)
+	cfgPath := filepath.Join(tmp, "config.json")
+	cfg := map[string]any{
+		"thresholds": map[string]any{
+			"enforcement":                 "warn",
+			"warn_ctx_pct":                60,
+			"lock_ctx_pct":                75,
+			"hard_lock_ctx_pct":           85,
+			"warn_ctx_tokens":             120000,
+			"lock_ctx_tokens":             160000,
+			"hard_lock_ctx_tokens":        200000,
+			"warn_active_minutes":         150,
+			"lock_active_minutes":         210,
+			"warn_tool_calls":             300,
+			"lock_tool_calls":             400,
+			"drain_max_tool_calls":        30,
+			"drain_max_active_minutes":    15,
+			"active_gap_cap_seconds":      300,
+			"extend_active_minutes":       30,
+			"extend_tool_calls":           60,
+			"lock_on_compaction":          true,
+			"max_compactions":             2,
+			"compaction_debounce_seconds": 120,
+		},
+	}
+	b, _ := json.Marshal(cfg)
+	_ = os.WriteFile(cfgPath, b, 0o644)
+
+	tr := filepath.Join(tmp, "agy_warn_mode.jsonl")
+	_ = os.WriteFile(tr, []byte(`{"created_at":"2026-12-10T01:00:00Z","input_tokens":250000}`+"\n"), 0o644)
+
+	// Exceeding hard token limit in warn mode MUST NOT terminate; auto-saves handoff and notifies once
+	var out1 bytes.Buffer
+	runAgyHook("PreInvocation", map[string]any{
+		"conversationId": "warn-1",
+		"invocationNum":  0,
+		"cwd":            repo,
+		"transcriptPath": tr,
+		"lastUserInput":  "Keep working on kaggle experiment",
+	}, &out1)
+	var res1 map[string]any
+	_ = json.Unmarshal(out1.Bytes(), &res1)
+	if getString(res1, "terminationBehavior") != "" {
+		t.Fatalf("expected no terminate in warn mode, got: %s", out1.String())
+	}
+	steps := getMapSlice(res1, "injectSteps")
+	if len(steps) == 0 || !strings.Contains(getString(getMap(steps[0], "systemMessage"), "systemMessage"), "[ctxguard HANDOFF]") {
+		t.Fatalf("expected [ctxguard HANDOFF] notice, got: %s", out1.String())
+	}
+	sess := LoadSession("agy", "warn-1")
+	if getString(sess, "state") != "HANDOFF_READY" || getString(sess, "handoff_path") == "" {
+		t.Fatalf("expected HANDOFF_READY with saved handoff, got: %+v", sess)
+	}
+	if badge := agyStatuslineTap(map[string]any{"conversationId": "warn-1"}); !strings.HasPrefix(badge, "HANDOFF(") {
+		t.Fatalf("expected HANDOFF(...) badge, got %q", badge)
+	}
+
+	// Second invocation does not re-inject and allows PreToolUse
+	var out2 bytes.Buffer
+	runAgyHook("PreInvocation", map[string]any{
+		"conversationId": "warn-1",
+		"invocationNum":  0,
+		"cwd":            repo,
+		"transcriptPath": tr,
+		"lastUserInput":  "Continue",
+	}, &out2)
+	if strings.TrimSpace(out2.String()) != "{}" {
+		t.Fatalf("expected empty {} on subsequent invocation, got: %s", out2.String())
+	}
+	var outTool bytes.Buffer
+	runAgyHook("PreToolUse", map[string]any{
+		"conversationId": "warn-1",
+		"cwd":            repo,
+		"toolCall":       map[string]any{"name": "read_file", "args": map[string]any{"Path": "src/auth.py"}},
+	}, &outTool)
+	var resTool map[string]any
+	_ = json.Unmarshal(outTool.Bytes(), &resTool)
+	if getString(resTool, "decision") != "allow" {
+		t.Fatalf("expected PreToolUse allow in warn mode, got: %s", outTool.String())
+	}
+
+	// History block & self-unlock prevention MUST still be enforced in warn mode
+	dSelfUnlock := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_tool", SessionID: "warn-1", Cwd: repo,
+		ToolName: "run_command", ToolInput: map[string]any{"CommandLine": "ctxguard unlock"},
+	})
+	if dSelfUnlock.Action != "deny" {
+		t.Fatalf("expected self-unlock to be denied even in warn mode, got %+v", dSelfUnlock)
+	}
+
+	// Pre-existing LOCKED session (from prior lock mode) is automatically rescued in warn mode
+	HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "session_start", SessionID: "legacy-locked", Cwd: repo})
+	_ = LockedJSON(SessionPath("agy", "legacy-locked"), func(s map[string]any) error {
+		s["state"] = "LOCKED"
+		s["lock_reason"] = "ctx_tokens=372855>=320000"
+		s["ctx_tokens"] = 372855
+		return nil
+	})
+	dRescue := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_invocation", InvocationNum: 0, SessionID: "legacy-locked", Cwd: repo, PromptText: "Resume work",
+	})
+	if dRescue.Action == "deny" || dRescue.State != "HANDOFF_READY" {
+		t.Fatalf("expected legacy LOCKED session to be rescued into HANDOFF_READY, got %+v", dRescue)
+	}
+}
+
+func TestCompactAutoRecoveryAndHumanUnlockInLockMode(t *testing.T) {
+	tmp, repo := setupTestEnv(t)
+	cfgPath := filepath.Join(tmp, "config.json")
+	cfg := map[string]any{
+		"thresholds": map[string]any{
+			"enforcement":                 "lock",
+			"warn_ctx_pct":                60,
+			"lock_ctx_pct":                75,
+			"hard_lock_ctx_pct":           85,
+			"warn_ctx_tokens":             120000,
+			"lock_ctx_tokens":             160000,
+			"hard_lock_ctx_tokens":        200000,
+			"warn_active_minutes":         150,
+			"lock_active_minutes":         210,
+			"warn_tool_calls":             300,
+			"lock_tool_calls":             400,
+			"drain_max_tool_calls":        30,
+			"drain_max_active_minutes":    15,
+			"active_gap_cap_seconds":      300,
+			"extend_active_minutes":       30,
+			"extend_tool_calls":           60,
+			"lock_on_compaction":          true,
+			"max_compactions":             2,
+			"compaction_debounce_seconds": 120,
+		},
+	}
+	b, _ := json.Marshal(cfg)
+	_ = os.WriteFile(cfgPath, b, 0o644)
+
+	// 1) Agy: locked by hard_ctx_tokens -> /compact drops tokens -> auto-recovers!
+	trAgy := filepath.Join(tmp, "agy_recover.jsonl")
+	_ = os.WriteFile(trAgy, []byte(`{"created_at":"2026-12-10T01:00:00Z","input_tokens":210000}`+"\n"), 0o644)
+	dLocked := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_invocation", InvocationNum: 0, SessionID: "rec-agy", Cwd: repo, TranscriptPath: trAgy, PromptText: "Start",
+	})
+	if dLocked.Action != "deny" || dLocked.State != "LOCKED" {
+		t.Fatalf("expected LOCKED at 210k tokens, got %+v", dLocked)
+	}
+	// Simulate /compact reducing transcript tokens to 30k
+	f, _ := os.OpenFile(trAgy, os.O_APPEND|os.O_WRONLY, 0o644)
+	_, _ = f.WriteString(`{"created_at":"2026-12-10T01:05:00Z","input_tokens":30000}` + "\n")
+	_ = f.Close()
+	dRec := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_invocation", InvocationNum: 0, SessionID: "rec-agy", Cwd: repo, TranscriptPath: trAgy, PromptText: "After compact",
+	})
+	if dRec.Action == "deny" || dRec.State == "LOCKED" {
+		t.Fatalf("expected auto-recovery after /compact drop, got %+v", dRec)
+	}
+
+	// 2) Claude: locked by ctx_tokens -> PreCompact allowed -> token drop auto-recovers!
+	trCl := filepath.Join(tmp, "cl_recover.jsonl")
+	_ = os.WriteFile(trCl, []byte(`{"timestamp":"2026-12-10T01:00:00Z","message":{"usage":{"input_tokens":210000}}}`+"\n"), 0o644)
+	dClLock := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "claude", Event: "user_prompt", SessionID: "rec-cl", Cwd: repo, TranscriptPath: trCl, PromptText: "Work",
+	})
+	if dClLock.Action != "deny" || dClLock.State != "LOCKED" {
+		t.Fatalf("expected Claude LOCKED at 210k, got %+v", dClLock)
+	}
+	var outPC, errPC bytes.Buffer
+	rcPC := runClaudeHook("PreCompact", map[string]any{"session_id": "rec-cl", "cwd": repo, "transcript_path": trCl}, &outPC, &errPC)
+	if rcPC != 0 {
+		t.Fatalf("expected PreCompact allowed for context-locked session with budget, rc=%d err=%s", rcPC, errPC.String())
+	}
+	fCl, _ := os.OpenFile(trCl, os.O_APPEND|os.O_WRONLY, 0o644)
+	_, _ = fCl.WriteString(`{"timestamp":"2026-12-10T01:02:00Z","message":{"usage":{"input_tokens":25000}}}` + "\n")
+	_ = fCl.Close()
+	dClRec := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "claude", Event: "user_prompt", SessionID: "rec-cl", Cwd: repo, TranscriptPath: trCl, PromptText: "Continue after compact",
+	})
+	if dClRec.Action == "deny" || dClRec.State == "LOCKED" {
+		t.Fatalf("expected Claude auto-recovery after PreCompact + drop, got %+v", dClRec)
+	}
+
+	// 3) Human `ctxguard unlock` rescues any LOCKED session even while tokens remain over threshold
+	HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "session_start", SessionID: "man-unlock", Cwd: repo})
+	_ = LockedJSON(SessionPath("agy", "man-unlock"), func(s map[string]any) error {
+		s["state"] = "LOCKED"
+		s["lock_reason"] = "hard_ctx_tokens=250000>=200000"
+		s["ctx_tokens"] = 250000
+		return nil
+	})
+	var outUnl, errUnl bytes.Buffer
+	rcUnl := runCLI([]string{"unlock", "--session", "agy:man-unlock"}, strings.NewReader(""), &outUnl, &errUnl)
+	if rcUnl != 0 || !strings.Contains(outUnl.String(), "Unlocked agy:man-unlock") {
+		t.Fatalf("unlock failed rc=%d out=%q err=%q", rcUnl, outUnl.String(), errUnl.String())
+	}
+	dAfterUnl := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_invocation", InvocationNum: 0, SessionID: "man-unlock", Cwd: repo, PromptText: "Keep going",
+	})
+	if dAfterUnl.Action == "deny" || dAfterUnl.State == "LOCKED" {
+		t.Fatalf("expected unlocked session to continue without re-locking, got %+v", dAfterUnl)
 	}
 }

@@ -7,6 +7,7 @@ import (
 )
 
 type ThresholdsConfig struct {
+	Enforcement               string  `json:"enforcement"` // "warn" (default: auto-handoff + notice only) | "lock" (hard deny/terminate)
 	WarnCtxPct                float64 `json:"warn_ctx_pct"`
 	LockCtxPct                float64 `json:"lock_ctx_pct"`
 	HardLockCtxPct            float64 `json:"hard_lock_ctx_pct"`
@@ -63,6 +64,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		Thresholds: ThresholdsConfig{
+			Enforcement:               "warn",
 			WarnCtxPct:                60,
 			LockCtxPct:                75,
 			HardLockCtxPct:            85,
@@ -160,5 +162,8 @@ func LoadConfig() Config {
 		return cfg
 	}
 	_ = json.Unmarshal(data, &cfg)
+	if cfg.Thresholds.Enforcement != "lock" && cfg.Thresholds.Enforcement != "warn" {
+		cfg.Thresholds.Enforcement = "warn"
+	}
 	return cfg
 }

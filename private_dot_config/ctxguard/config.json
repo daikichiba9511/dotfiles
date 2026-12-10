@@ -1,5 +1,6 @@
 {
   "thresholds": {
+    "enforcement": "warn",
     "warn_ctx_pct": 60,
     "lock_ctx_pct": 75,
     "hard_lock_ctx_pct": 85,

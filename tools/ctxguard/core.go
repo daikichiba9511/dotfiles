@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	extendBypassRe = regexp.MustCompile(`\bctxguard\s+(?:extend|allow-history)\b`)
+	extendBypassRe = regexp.MustCompile(`\bctxguard\s+(?:extend|allow-history|unlock)\b`)
 	shellWriteRe   = regexp.MustCompile(`(?:>>?|\b(?:rm|mv|cp|tee|sed\s+-i|perl\s+-i|chmod|chown|git\s+(?:commit|push|reset|checkout|apply))\b)`)
 )
 
@@ -108,7 +108,7 @@ func recordCompactionEvent(session map[string]any, now, debounceSec float64, cur
 	return true
 }
 
-func updateTranscriptUsage(harness string, session map[string]any, transcriptPath string, now, debounceSec float64) {
+func updateTranscriptUsage(harness string, session map[string]any, transcriptPath string, now, debounceSec float64) bool {
 	if transcriptPath == "" && harness == "codex" {
 		transcriptPath = getString(session, "transcript_path")
 		if transcriptPath == "" {
@@ -116,11 +116,11 @@ func updateTranscriptUsage(harness string, session map[string]any, transcriptPat
 		}
 	}
 	if transcriptPath == "" {
-		return
+		return false
 	}
 	fi, err := os.Stat(transcriptPath)
 	if err != nil || fi.IsDir() {
-		return
+		return false
 	}
 
 	session["transcript_path"] = transcriptPath
@@ -130,24 +130,25 @@ func updateTranscriptUsage(harness string, session map[string]any, transcriptPat
 		offset = 0
 	}
 	if size == offset {
-		return
+		return false
 	}
 
 	f, err := os.Open(transcriptPath)
 	if err != nil {
-		return
+		return false
 	}
 	defer f.Close()
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return
+		return false
 	}
 	chunk, err := io.ReadAll(f)
 	if err != nil {
-		return
+		return false
 	}
 	newOffset := offset + int64(len(chunk))
 	session["transcript_offset"] = newOffset
 	prevCtx := getInt(session, "ctx_tokens")
+	compactionRecorded := false
 
 	recordTokens := func(curr int) {
 		if curr <= 0 {
@@ -188,7 +189,9 @@ func updateTranscriptUsage(harness string, session map[string]any, transcriptPat
 			if getString(obj, "type") == "event_msg" && payload != nil {
 				ptype := getString(payload, "type")
 				if ptype == "context_compacted" || ptype == "compacted" {
-					recordCompactionEvent(session, now, debounceSec, 0)
+					if recordCompactionEvent(session, now, debounceSec, 0) {
+						compactionRecorded = true
+					}
 				} else if ptype == "token_count" {
 					if info := getMap(payload, "info"); info != nil {
 						if lastU := getMap(info, "last_token_usage"); lastU != nil {
@@ -219,7 +222,9 @@ func updateTranscriptUsage(harness string, session map[string]any, transcriptPat
 				session["is_subagent"] = true
 			}
 			if getString(obj, "type") == "system" && getString(obj, "subtype") == "compact_boundary" {
-				recordCompactionEvent(session, now, debounceSec, 0)
+				if recordCompactionEvent(session, now, debounceSec, 0) {
+					compactionRecorded = true
+				}
 			}
 			if msg := getMap(obj, "message"); msg != nil {
 				if u := getMap(msg, "usage"); u != nil {
@@ -252,8 +257,11 @@ func updateTranscriptUsage(harness string, session map[string]any, transcriptPat
 		lapMax = getInt(session, "max_seen_ctx_tokens")
 	}
 	if lapMax >= 80000 && prevCtx >= 80000 && currCtx > 0 && currCtx < int(float64(lapMax)*0.60) {
-		recordCompactionEvent(session, now, debounceSec, currCtx)
+		if recordCompactionEvent(session, now, debounceSec, currCtx) {
+			compactionRecorded = true
+		}
 	}
+	return compactionRecorded
 }
 
 func refreshStatuslineUsage(harness, sessionID string, session map[string]any) {
@@ -280,7 +288,7 @@ func checkHistoryBlock(sessionID string, session map[string]any, toolInput map[s
 		cmdStr = getString(toolInput, "CommandLine")
 	}
 	if cmdStr != "" && extendBypassRe.MatchString(cmdStr) {
-		return "ctxguard: `ctxguard extend` / `allow-history` は人間が別ターミナルから直接実行してください。"
+		return "ctxguard: `ctxguard extend` / `allow-history` / `unlock` は人間が別ターミナルから直接実行してください。"
 	}
 
 	var targets []string
@@ -589,26 +597,88 @@ func checkThresholds(session map[string]any, cfg Config) ThresholdCheck {
 	return res
 }
 
+func isContextLimitReason(reason string) bool {
+	return strings.HasPrefix(reason, "ctx_tokens=") ||
+		strings.HasPrefix(reason, "hard_ctx_tokens=") ||
+		strings.HasPrefix(reason, "ctx_pct=") ||
+		strings.HasPrefix(reason, "hard_ctx_pct=")
+}
+
+func tryRecoverFromCompaction(session map[string]any, cfg Config, compactionRecorded bool) bool {
+	state := getString(session, "state")
+	if state != "LOCKED" && state != "DRAINING" && state != "HANDOFF_READY" {
+		return false
+	}
+	reason := getString(session, "lock_reason")
+	if reason == "" {
+		reason = getString(session, "drain_reason")
+	}
+	if reason == "" {
+		reason = getString(session, "handoff_reason")
+	}
+	if !isContextLimitReason(reason) {
+		return false
+	}
+	maxCompactions := cfg.Thresholds.MaxCompactions
+	if maxCompactions < 0 {
+		maxCompactions = 0
+	}
+	cmpCount := sessionCompactionCount(session)
+	if cfg.Thresholds.LockOnCompaction && cmpCount > maxCompactions {
+		return false
+	}
+	if !compactionRecorded && !getBool(session, "compact_pending_recovery") {
+		return false
+	}
+	tc := checkThresholds(session, cfg)
+	if tc.HardLockReason != "" || tc.SoftLockReason != "" {
+		return false
+	}
+	if tc.WarnReason != "" {
+		session["state"] = "WARNED"
+	} else {
+		session["state"] = "ACTIVE"
+	}
+	delete(session, "lock_reason")
+	delete(session, "drain_reason")
+	delete(session, "drain_started_at")
+	delete(session, "drain_started_active_seconds")
+	delete(session, "drain_started_tool_calls")
+	delete(session, "handoff_reason")
+	delete(session, "compact_pending_recovery")
+	delivered := getStringSlice(session, "delivered_notices")
+	delivered = removeNotice(delivered, "DRAIN")
+	delivered = removeNotice(delivered, "HANDOFF")
+	session["delivered_notices"] = delivered
+	return true
+}
+
+func saveHandoffForSession(session map[string]any, ev NormalizedEvent, reason string, recordMetric bool) string {
+	handoff, savedPath, _ := GenerateHandoff(session, reason)
+	session["handoff_path"] = savedPath
+	session["handoff_id"] = getString(handoff, "handoff_id")
+	if recordMetric {
+		_ = AppendMetric(map[string]any{
+			"timestamp":        time.Now().Format(time.RFC3339),
+			"harness":          ev.Harness,
+			"session_id":       ev.SessionID,
+			"stop_reason":      reason,
+			"peak_ctx_tokens":  getInt(session, "max_seen_ctx_tokens"),
+			"ctx_pct":          session["ctx_pct"],
+			"active_min":       math.Round((getFloat(session, "active_seconds")/60.0)*10.0) / 10.0,
+			"tool_calls":       getInt(session, "tool_calls"),
+			"compaction_count": sessionCompactionCount(session),
+			"extended":         getBool(session, "extended"),
+			"handoff_id":       getString(handoff, "handoff_id"),
+		})
+	}
+	return savedPath
+}
+
 func lockSessionWithHandoff(session map[string]any, ev NormalizedEvent, lockReason string) string {
 	session["state"] = "LOCKED"
 	session["lock_reason"] = lockReason
-	handoff, savedPath, _ := GenerateHandoff(session, lockReason)
-	session["handoff_path"] = savedPath
-	session["handoff_id"] = getString(handoff, "handoff_id")
-	_ = AppendMetric(map[string]any{
-		"timestamp":        time.Now().Format(time.RFC3339),
-		"harness":          ev.Harness,
-		"session_id":       ev.SessionID,
-		"stop_reason":      lockReason,
-		"peak_ctx_tokens":  getInt(session, "max_seen_ctx_tokens"),
-		"ctx_pct":          session["ctx_pct"],
-		"active_min":       math.Round((getFloat(session, "active_seconds")/60.0)*10.0) / 10.0,
-		"tool_calls":       getInt(session, "tool_calls"),
-		"compaction_count": sessionCompactionCount(session),
-		"extended":         getBool(session, "extended"),
-		"handoff_id":       getString(handoff, "handoff_id"),
-	})
-	return savedPath
+	return saveHandoffForSession(session, ev, lockReason, true)
 }
 
 func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
@@ -684,7 +754,7 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 		session["active_seconds"] = math.Round((getFloat(session, "active_seconds")+delta)*100.0) / 100.0
 		session["last_event_at"] = now
 
-		updateTranscriptUsage(ev.Harness, session, ev.TranscriptPath, now, cfg.Thresholds.CompactionDebounceSeconds)
+		compactionRecorded := updateTranscriptUsage(ev.Harness, session, ev.TranscriptPath, now, cfg.Thresholds.CompactionDebounceSeconds)
 		refreshStatuslineUsage(ev.Harness, ev.SessionID, session)
 
 		// Capture explicit user prompt & /reflect|/automate-me exemption
@@ -726,8 +796,20 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 			}
 		}
 
+		// Allow PreCompact recovery when a context-locked session still has compaction budget left
 		if ev.Event == "pre_compact" {
-			recordCompactionEvent(session, now, cfg.Thresholds.CompactionDebounceSeconds, getInt(session, "ctx_tokens"))
+			if getString(session, "state") == "LOCKED" && isContextLimitReason(getString(session, "lock_reason")) {
+				maxCmp := cfg.Thresholds.MaxCompactions
+				if maxCmp < 0 {
+					maxCmp = 0
+				}
+				if !cfg.Thresholds.LockOnCompaction || sessionCompactionCount(session) < maxCmp {
+					session["compact_pending_recovery"] = true
+				}
+			}
+			if recordCompactionEvent(session, now, cfg.Thresholds.CompactionDebounceSeconds, getInt(session, "ctx_tokens")) {
+				compactionRecorded = true
+			}
 		}
 
 		if ev.Event == "post_tool" {
@@ -735,96 +817,164 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 			recordPostToolTelemetry(session, ev.ToolName, ev.ToolInput, ev.ToolOutput)
 		}
 
-		// Already LOCKED -> fail-closed unconditionally
-		if getString(session, "state") == "LOCKED" {
-			msg := fmt.Sprintf("ctxguard: セッション期限に到達したためロック済みです (%s)。 機械生成ハンドオフ: %s。 新しいセッションを起動し `ctxguard resume`（および任意で `ctxguard check`）で再開してください。",
-				getString(session, "lock_reason"), getString(session, "handoff_path"))
-			if ev.Event == "pre_tool" || ev.Event == "user_prompt" || ev.Event == "pre_invocation" || ev.Event == "pre_compact" {
-				decision = HookDecision{Action: "deny", Reason: msg, State: "LOCKED"}
-				return nil
-			}
-			decision = HookDecision{Action: "allow", State: "LOCKED"}
-			return nil
-		}
+		// Auto-recover from context-limit lock/drain/handoff after a successful compaction drops tokens below threshold
+		tryRecoverFromCompaction(session, cfg, compactionRecorded)
 
-		tc := checkThresholds(session, cfg)
-		isTurnStart := ev.Event == "user_prompt" || (ev.Event == "pre_invocation" && ev.InvocationNum == 0)
-		isDraining := getString(session, "state") == "DRAINING"
+		isEnforceLock := cfg.Thresholds.Enforcement == "lock" && !getBool(session, "lock_bypassed")
 
-		// Hard lock: immediate stop even mid-turn (compaction, hard token/pct ceiling, or drain safety valve)
-		if tc.HardLockReason != "" {
-			savedPath := lockSessionWithHandoff(session, ev, tc.HardLockReason)
-			msg := fmt.Sprintf("ctxguard: 非常停止上限 (%s) に到達したためセッションをロックし、機械生成ハンドオフを保存しました (%s)。 旧セッションでの継続・Compaction は禁止です。新セッションで `ctxguard resume`（監査は `ctxguard check`）を使ってください。",
-				tc.HardLockReason, savedPath)
-			if ev.Event == "pre_tool" || ev.Event == "user_prompt" || ev.Event == "pre_invocation" || ev.Event == "pre_compact" {
-				decision = HookDecision{Action: "deny", Reason: msg, State: "LOCKED"}
-				return nil
-			}
-			decision = HookDecision{Action: "allow", State: "LOCKED"}
-			return nil
-		}
-
-		// Turn boundary lock: lock on new user turn or at Stop when soft limit reached / draining
-		if (isTurnStart || ev.Event == "stop") && (tc.SoftLockReason != "" || isDraining) {
-			lockReason := tc.SoftLockReason
-			if lockReason == "" {
-				lockReason = getString(session, "drain_reason")
-			}
-			if lockReason == "" {
-				lockReason = "drain_complete"
-			}
-			savedPath := lockSessionWithHandoff(session, ev, lockReason)
-			if isTurnStart {
-				msg := fmt.Sprintf("ctxguard: 寿命上限 (%s) に到達したためセッションをロックし、機械生成ハンドオフを保存しました (%s)。 旧セッションでの継続・Compaction は禁止です。新セッションで `ctxguard resume`（監査は `ctxguard check`）を使ってください。",
-					lockReason, savedPath)
-				decision = HookDecision{Action: "deny", Reason: msg, State: "LOCKED"}
-				return nil
-			}
-			decision = HookDecision{Action: "allow", State: "LOCKED"}
-			return nil
-		}
-
-		if ev.Event == "pre_tool" {
+		// Always enforce history block & self-bypass prevention on pre_tool even in warn/unlocked mode
+		if ev.Event == "pre_tool" && !isEnforceLock {
 			if denial := checkHistoryBlock(ev.SessionID, session, ev.ToolInput, cfg, now); denial != "" {
 				decision = HookDecision{Action: "deny", Reason: denial, State: getString(session, "state")}
 				return nil
 			}
 		}
 
-		// Mid-turn soft lock -> DRAINING (allow current turn to wrap up cleanly; lock on Stop/next turn)
-		if tc.SoftLockReason != "" || isDraining {
-			if !isDraining {
-				session["state"] = "DRAINING"
-				session["drain_reason"] = tc.SoftLockReason
-				session["drain_started_at"] = now
-				session["drain_started_active_seconds"] = getFloat(session, "active_seconds")
-				session["drain_started_tool_calls"] = getInt(session, "tool_calls")
+		// Soft enforcement mode (default) or explicitly unlocked session:
+		// never hard-block prompts/tools on TTL limits; instead auto-save fresh handoffs and warn once.
+		if !isEnforceLock {
+			if getString(session, "state") == "LOCKED" {
+				session["state"] = "HANDOFF_READY"
+				if getString(session, "handoff_reason") == "" {
+					session["handoff_reason"] = getString(session, "lock_reason")
+				}
+				delete(session, "lock_reason")
 			}
-			delivered := getStringSlice(session, "delivered_notices")
-			if !hasNotice(delivered, "DRAIN") && canDeliverNotice(ev.Harness, ev.Event) {
-				delivered = append(delivered, "DRAIN")
-				session["delivered_notices"] = delivered
-				drainReason := tc.SoftLockReason
-				if drainReason == "" {
-					drainReason = getString(session, "drain_reason")
+			tc := checkThresholds(session, cfg)
+			limitReason := tc.HardLockReason
+			if limitReason == "" {
+				limitReason = tc.SoftLockReason
+			}
+			isHandoffReady := getString(session, "state") == "HANDOFF_READY"
+			if limitReason != "" || isHandoffReady {
+				if limitReason == "" {
+					limitReason = getString(session, "handoff_reason")
 				}
-				remTools := cfg.Thresholds.DrainMaxToolCalls - (getInt(session, "tool_calls") - getInt(session, "drain_started_tool_calls"))
-				if remTools < 0 {
-					remTools = 0
+				if limitReason == "" {
+					limitReason = "limit_reached"
 				}
-				remMin := cfg.Thresholds.DrainMaxActiveMinutes - ((getFloat(session, "active_seconds") - getFloat(session, "drain_started_active_seconds")) / 60.0)
-				if remMin < 0 {
-					remMin = 0
+				session["state"] = "HANDOFF_READY"
+				session["handoff_reason"] = limitReason
+				savedPath := getString(session, "handoff_path")
+				needSave := savedPath == "" || !isHandoffReady || ev.Event == "stop"
+				if needSave {
+					recordMetric := !getBool(session, "handoff_metric_recorded")
+					savedPath = saveHandoffForSession(session, ev, limitReason, recordMetric)
+					if recordMetric {
+						session["handoff_metric_recorded"] = true
+					}
 				}
-				hardPct, hardToks := effectiveHardLockBounds(cfg.Thresholds)
-				notice := fmt.Sprintf("[ctxguard DRAIN] セッション上限に到達しました (%s)。 新規タスクや大規模変更には着手せず、進行中の作業を整合する状態まで仕上げて検証・結果報告を行い、このターンを終了してください。 このターン終了時に自動ロック＋機械ハンドオフを保存します（着地猶予上限: 残り %d tool calls / %.0f分 / ハード上限 %.0f%%・%d tokens・Compaction時は即停止）。",
-					drainReason, remTools, remMin, hardPct, hardToks)
-				decision = HookDecision{Action: "warn_once", SystemNotice: notice, State: "DRAINING"}
+				delivered := getStringSlice(session, "delivered_notices")
+				if !hasNotice(delivered, "HANDOFF") && canDeliverNotice(ev.Harness, ev.Event) {
+					delivered = append(delivered, "HANDOFF")
+					session["delivered_notices"] = delivered
+					notice := fmt.Sprintf("[ctxguard HANDOFF] セッション上限に到達しました (%s)。 機械ハンドオフを自動保存しました (%s)。 強制遮断は行いませんが、劣化防止のためキリの良いところで新セッションへ移り `/ctxguard-resume`（または `ctxguard resume`）で再開することを推奨します。",
+						limitReason, savedPath)
+					decision = HookDecision{Action: "warn_once", SystemNotice: notice, State: "HANDOFF_READY"}
+					return nil
+				}
+				decision = HookDecision{Action: "allow", State: "HANDOFF_READY"}
 				return nil
 			}
-			decision = HookDecision{Action: "allow", State: "DRAINING"}
-			return nil
+		} else {
+			// Hard enforcement mode ("lock")
+			// Already LOCKED -> fail-closed unless PreCompact is executing an allowed context recovery
+			if getString(session, "state") == "LOCKED" {
+				if ev.Event == "pre_compact" && getBool(session, "compact_pending_recovery") {
+					decision = HookDecision{Action: "allow", State: "LOCKED"}
+					return nil
+				}
+				msg := fmt.Sprintf("ctxguard: セッション期限に到達したためロック済みです (%s)。 機械生成ハンドオフ: %s。 新しいセッションを起動し `ctxguard resume`（または別ターミナルから `ctxguard unlock`）で再開してください。",
+					getString(session, "lock_reason"), getString(session, "handoff_path"))
+				if ev.Event == "pre_tool" || ev.Event == "user_prompt" || ev.Event == "pre_invocation" || ev.Event == "pre_compact" {
+					decision = HookDecision{Action: "deny", Reason: msg, State: "LOCKED"}
+					return nil
+				}
+				decision = HookDecision{Action: "allow", State: "LOCKED"}
+				return nil
+			}
+
+			tc := checkThresholds(session, cfg)
+			isTurnStart := ev.Event == "user_prompt" || (ev.Event == "pre_invocation" && ev.InvocationNum == 0)
+			isDraining := getString(session, "state") == "DRAINING"
+
+			// Hard lock: immediate stop even mid-turn (compaction, hard token/pct ceiling, or drain safety valve)
+			if tc.HardLockReason != "" {
+				savedPath := lockSessionWithHandoff(session, ev, tc.HardLockReason)
+				msg := fmt.Sprintf("ctxguard: 非常停止上限 (%s) に到達したためセッションをロックし、機械生成ハンドオフを保存しました (%s)。 新セッションで `ctxguard resume`（または別ターミナルから `ctxguard unlock`）を使ってください。",
+					tc.HardLockReason, savedPath)
+				if ev.Event == "pre_tool" || ev.Event == "user_prompt" || ev.Event == "pre_invocation" || ev.Event == "pre_compact" {
+					decision = HookDecision{Action: "deny", Reason: msg, State: "LOCKED"}
+					return nil
+				}
+				decision = HookDecision{Action: "allow", State: "LOCKED"}
+				return nil
+			}
+
+			// Turn boundary lock: lock on new user turn or at Stop when soft limit reached / draining
+			if (isTurnStart || ev.Event == "stop") && (tc.SoftLockReason != "" || isDraining) {
+				lockReason := tc.SoftLockReason
+				if lockReason == "" {
+					lockReason = getString(session, "drain_reason")
+				}
+				if lockReason == "" {
+					lockReason = "drain_complete"
+				}
+				savedPath := lockSessionWithHandoff(session, ev, lockReason)
+				if isTurnStart {
+					msg := fmt.Sprintf("ctxguard: 寿命上限 (%s) に到達したためセッションをロックし、機械生成ハンドオフを保存しました (%s)。 新セッションで `ctxguard resume`（または別ターミナルから `ctxguard unlock`）を使ってください。",
+						lockReason, savedPath)
+					decision = HookDecision{Action: "deny", Reason: msg, State: "LOCKED"}
+					return nil
+				}
+				decision = HookDecision{Action: "allow", State: "LOCKED"}
+				return nil
+			}
+
+			if ev.Event == "pre_tool" {
+				if denial := checkHistoryBlock(ev.SessionID, session, ev.ToolInput, cfg, now); denial != "" {
+					decision = HookDecision{Action: "deny", Reason: denial, State: getString(session, "state")}
+					return nil
+				}
+			}
+
+			// Mid-turn soft lock -> DRAINING (allow current turn to wrap up cleanly; lock on Stop/next turn)
+			if tc.SoftLockReason != "" || isDraining {
+				if !isDraining {
+					session["state"] = "DRAINING"
+					session["drain_reason"] = tc.SoftLockReason
+					session["drain_started_at"] = now
+					session["drain_started_active_seconds"] = getFloat(session, "active_seconds")
+					session["drain_started_tool_calls"] = getInt(session, "tool_calls")
+				}
+				delivered := getStringSlice(session, "delivered_notices")
+				if !hasNotice(delivered, "DRAIN") && canDeliverNotice(ev.Harness, ev.Event) {
+					delivered = append(delivered, "DRAIN")
+					session["delivered_notices"] = delivered
+					drainReason := tc.SoftLockReason
+					if drainReason == "" {
+						drainReason = getString(session, "drain_reason")
+					}
+					remTools := cfg.Thresholds.DrainMaxToolCalls - (getInt(session, "tool_calls") - getInt(session, "drain_started_tool_calls"))
+					if remTools < 0 {
+						remTools = 0
+					}
+					remMin := cfg.Thresholds.DrainMaxActiveMinutes - ((getFloat(session, "active_seconds") - getFloat(session, "drain_started_active_seconds")) / 60.0)
+					if remMin < 0 {
+						remMin = 0
+					}
+					hardPct, hardToks := effectiveHardLockBounds(cfg.Thresholds)
+					notice := fmt.Sprintf("[ctxguard DRAIN] セッション上限に到達しました (%s)。 新規タスクや大規模変更には着手せず、進行中の作業を整合する状態まで仕上げて検証・結果報告を行い、このターンを終了してください。 このターン終了時に自動ロック＋機械ハンドオフを保存します（着地猶予上限: 残り %d tool calls / %.0f分 / ハード上限 %.0f%%・%d tokens・Compaction時は即停止）。",
+						drainReason, remTools, remMin, hardPct, hardToks)
+					decision = HookDecision{Action: "warn_once", SystemNotice: notice, State: "DRAINING"}
+					return nil
+				}
+				decision = HookDecision{Action: "allow", State: "DRAINING"}
+				return nil
+			}
 		}
+
+		tc := checkThresholds(session, cfg)
 
 		// Compaction milestone notice (when compactions are allowed and recorded)
 		compactionCount := sessionCompactionCount(session)

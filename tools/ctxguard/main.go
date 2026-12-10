@@ -214,6 +214,44 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 
+	case "unlock":
+		sessionRef := parseFlagValue(rest, "--session")
+		cwd, _ := os.Getwd()
+		harness, sid, err := pickSession(sessionRef, cwd)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err.Error())
+			return 1
+		}
+		var errMsg string
+		_ = LockedJSON(SessionPath(harness, sid), func(sess map[string]any) error {
+			if len(sess) == 0 {
+				errMsg = "ctxguard: セッション状態が存在しません。"
+				return fmt.Errorf("abort")
+			}
+			prevState := getString(sess, "state")
+			sess["state"] = "ACTIVE"
+			sess["lock_bypassed"] = true
+			delete(sess, "lock_reason")
+			delete(sess, "drain_reason")
+			delete(sess, "drain_started_at")
+			delete(sess, "drain_started_active_seconds")
+			delete(sess, "drain_started_tool_calls")
+			delete(sess, "handoff_reason")
+			delete(sess, "compact_pending_recovery")
+			delivered := getStringSlice(sess, "delivered_notices")
+			delivered = removeNotice(delivered, "DRAIN")
+			delivered = removeNotice(delivered, "HANDOFF")
+			sess["delivered_notices"] = delivered
+			_, _ = fmt.Fprintf(stdout, "Unlocked %s:%s (was %s). TTL hard-lock is bypassed for this session; auto-handoff and history-block remain active.\n",
+				harness, sid, prevState)
+			return nil
+		})
+		if errMsg != "" {
+			_, _ = fmt.Fprintln(stderr, errMsg)
+			return 1
+		}
+		return 0
+
 	case "allow-history":
 		sessionRef := parseFlagValue(rest, "--session")
 		ttlMin := 20
@@ -450,6 +488,7 @@ Usage:
   ctxguard statusline-tap <claude|agy>
   ctxguard status [--all]
   ctxguard extend [--session <ref>]
+  ctxguard unlock [--session <ref>]
   ctxguard allow-history [--session <ref>] [--ttl-minutes 20]
   ctxguard handoff [--session <ref>] [--lock]
   ctxguard resume [--raw-json]

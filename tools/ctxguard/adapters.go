@@ -324,6 +324,8 @@ func formatStatuslineBadge(harness, sessionID string) string {
 	switch state {
 	case "LOCKED":
 		return fmt.Sprintf("LOCK(%dm%s)", mins, cmpTag)
+	case "HANDOFF_READY":
+		return fmt.Sprintf("HANDOFF(%dm%s)", mins, cmpTag)
 	case "DRAINING":
 		return fmt.Sprintf("DRAIN(%dm%s)", mins, cmpTag)
 	case "WARNED":

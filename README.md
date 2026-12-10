@@ -193,11 +193,12 @@ agy の非対話レビューは `agy -p '/nnc-mode この差分をレビュー�
 
 Codex CLI・Claude Code・Antigravity (`agy`) すべてに共通フックを接続し、長期セッションによる劣化（Context Rot）と過去履歴検索によるノイズ混入を防ぐ。本体は Go 単一バイナリ（[`tools/ctxguard/`](tools/ctxguard/)）として `chezmoi apply` 時に `~/.local/bin/ctxguard` へ自動ビルドされ、設定は [`~/.config/ctxguard/config.json`](private_dot_config/ctxguard/config.json)、状態と引き継ぎはリポジトリ外の `~/.local/state/ctxguard/` に保存される。
 
-- **デフォルト上限（OR 条件・2段構え・Compaction 2回まで許容）**:
-  - Compaction 許容: `max_compactions: 2`（2回までは通過・通知し、3回目で即ロック。`ctx_pct` ゲートは最終周のみ有効で、1〜2周目はハーネスの自動 Compaction まで走らせる）
+- **運用モードとデフォルト上限（OR 条件・Compaction 2回まで許容）**:
+  - 運用モード: デフォルトは `enforcement: "warn"`（上限到達時に機械ハンドオフを自動保存・ターン終了時に最新化し、モデルと statusline に通知するが強制遮断はしない）。強制ロックを有効化したい場合は `config.json` を `"enforcement": "lock"` へ切替可能（`lock` モードでも `/compact` による自動復帰と `ctxguard unlock` をサポート）。
+  - Compaction 許容: `max_compactions: 2`（2回までは通過・通知、`ctx_pct` ゲートは最終周のみ有効で 1〜2周目はハーネスの自動 Compaction まで走らせる）
   - 警告 (`WARNED`): `最終周 60% / 240k tok / アクティブ150分 / 300 tool calls`
-  - 着地フェーズ (`DRAINING` → ターン終了時に `LOCKED`): `最終周 75% / 320k tok / アクティブ210分 / 400 tool calls`（自走ターン中に到達した場合は即打ち切りせず着地指示を1回注入し、`Stop` または次ターン開始時にロック＋ハンドオフ保存）
-  - 非常停止（即 `LOCKED`）: `最終周 85% / 380k tok / Compaction 超過 (3回目) / DRAINING 開始後さらに +30 tool calls または +15分`（イベント間隔は5分キャップのため夜間放置では進まない）
+  - 上限到達 (`HANDOFF_READY` / `lock` モード時は `DRAINING` → `Stop` で `LOCKED`): `最終周 75% / 320k tok / アクティブ210分 / 400 tool calls`
+  - 非常上限（`lock` モード時は即 `LOCKED`）: `最終周 85% / 380k tok / Compaction 超過 (3回目) / DRAINING 開始後さらに +30 tool calls または +15分`（イベント間隔は5分キャップのため夜間放置では進まない）
 - **完全機械引き継ぎ**: ロック時に旧モデルへ1文字も書かせず、ユーザーの元要件原文・リポジトリ状態・参照ファイル・鮮度 (`stale`) 判定付き検証コマンド記録・対象リポジトリ配下で実行中／待機中の `pueue` ジョブを機械生成する（次アクション提案は一切引き継がない）。
 - **過去ログ遮断**: 通常セッションでは過去トランスクリプト読取を遮断し、人間が明示起動した `/reflect`・`/automate-me`（または `ctxguard allow-history`）のみ20分間許可する。
 - **成果物限定チェック**: `ctxguard check` で `.git` やメモを除外した純粋な成果物差分・生要件・先行テスト結果だけをツールなしの異ベンダー監査モデルへ渡し、忖度・修正提案なしで不整合事実だけを検証する。
@@ -206,6 +207,7 @@ Codex CLI・Claude Code・Antigravity (`agy`) すべてに共通フックを接�
 | --- | --- |
 | `ctxguard status [--all]` | セッションの状態・使用率・アクティブ時間を確認 |
 | `ctxguard extend` | 人間専用の1回限り時間延長（`+30分` / `+60 tools`、トークン上限と Compaction 停止は不変・全条件の残量を表示） |
+| `ctxguard unlock [--session <ref>]` | 人間専用の緊急ロック解除（対象セッションの寿命強制ロックを解除しソフト運用へ切替） |
 | `ctxguard handoff [--lock]` | 機械生成ハンドオフを即時保存 |
 | `ctxguard check [--test-cmd "..."] [--dry-run]` | 成果物限定の第三者チェックを実行 |
 | `ctxguard resume [--raw-json]` | 最新のクリーン引き継ぎ事実シートを新セッション向けに表示 |
