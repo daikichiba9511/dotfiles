@@ -316,14 +316,22 @@ func formatStatuslineBadge(harness, sessionID string) string {
 		state = "ACTIVE"
 	}
 	mins := int(getFloat(sess, "active_seconds") / 60.0)
+	cmp := sessionCompactionCount(sess)
+	cmpTag := ""
+	if cmp > 0 {
+		cmpTag = fmt.Sprintf(",c%d", cmp)
+	}
 	switch state {
 	case "LOCKED":
-		return fmt.Sprintf("LOCK(%dm)", mins)
+		return fmt.Sprintf("LOCK(%dm%s)", mins, cmpTag)
 	case "DRAINING":
-		return fmt.Sprintf("DRAIN(%dm)", mins)
+		return fmt.Sprintf("DRAIN(%dm%s)", mins, cmpTag)
 	case "WARNED":
-		return fmt.Sprintf("WARN(%dm)", mins)
+		return fmt.Sprintf("WARN(%dm%s)", mins, cmpTag)
 	default:
+		if cmp > 0 {
+			return fmt.Sprintf("%dm(c%d)", mins, cmp)
+		}
 		if mins > 0 {
 			return fmt.Sprintf("%dm", mins)
 		}

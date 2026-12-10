@@ -7,22 +7,24 @@ import (
 )
 
 type ThresholdsConfig struct {
-	WarnCtxPct            float64 `json:"warn_ctx_pct"`
-	LockCtxPct            float64 `json:"lock_ctx_pct"`
-	HardLockCtxPct        float64 `json:"hard_lock_ctx_pct"`
-	WarnCtxTokens         int     `json:"warn_ctx_tokens"`
-	LockCtxTokens         int     `json:"lock_ctx_tokens"`
-	HardLockCtxTokens     int     `json:"hard_lock_ctx_tokens"`
-	WarnActiveMinutes     float64 `json:"warn_active_minutes"`
-	LockActiveMinutes     float64 `json:"lock_active_minutes"`
-	WarnToolCalls         int     `json:"warn_tool_calls"`
-	LockToolCalls         int     `json:"lock_tool_calls"`
-	DrainMaxToolCalls     int     `json:"drain_max_tool_calls"`
-	DrainMaxActiveMinutes float64 `json:"drain_max_active_minutes"`
-	ActiveGapCapSeconds   float64 `json:"active_gap_cap_seconds"`
-	ExtendActiveMinutes   float64 `json:"extend_active_minutes"`
-	ExtendToolCalls       int     `json:"extend_tool_calls"`
-	LockOnCompaction      bool    `json:"lock_on_compaction"`
+	WarnCtxPct                float64 `json:"warn_ctx_pct"`
+	LockCtxPct                float64 `json:"lock_ctx_pct"`
+	HardLockCtxPct            float64 `json:"hard_lock_ctx_pct"`
+	WarnCtxTokens             int     `json:"warn_ctx_tokens"`
+	LockCtxTokens             int     `json:"lock_ctx_tokens"`
+	HardLockCtxTokens         int     `json:"hard_lock_ctx_tokens"`
+	WarnActiveMinutes         float64 `json:"warn_active_minutes"`
+	LockActiveMinutes         float64 `json:"lock_active_minutes"`
+	WarnToolCalls             int     `json:"warn_tool_calls"`
+	LockToolCalls             int     `json:"lock_tool_calls"`
+	DrainMaxToolCalls         int     `json:"drain_max_tool_calls"`
+	DrainMaxActiveMinutes     float64 `json:"drain_max_active_minutes"`
+	ActiveGapCapSeconds       float64 `json:"active_gap_cap_seconds"`
+	ExtendActiveMinutes       float64 `json:"extend_active_minutes"`
+	ExtendToolCalls           int     `json:"extend_tool_calls"`
+	LockOnCompaction          bool    `json:"lock_on_compaction"`
+	MaxCompactions            int     `json:"max_compactions"`
+	CompactionDebounceSeconds float64 `json:"compaction_debounce_seconds"`
 }
 
 type HistoryBlockConfig struct {
@@ -61,22 +63,24 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		Thresholds: ThresholdsConfig{
-			WarnCtxPct:            60,
-			LockCtxPct:            75,
-			HardLockCtxPct:        85,
-			WarnCtxTokens:         200000,
-			LockCtxTokens:         280000,
-			HardLockCtxTokens:     340000,
-			WarnActiveMinutes:     120,
-			LockActiveMinutes:     180,
-			WarnToolCalls:         220,
-			LockToolCalls:         300,
-			DrainMaxToolCalls:     30,
-			DrainMaxActiveMinutes: 15,
-			ActiveGapCapSeconds:   300,
-			ExtendActiveMinutes:   30,
-			ExtendToolCalls:       60,
-			LockOnCompaction:      true,
+			WarnCtxPct:                60,
+			LockCtxPct:                75,
+			HardLockCtxPct:            85,
+			WarnCtxTokens:             240000,
+			LockCtxTokens:             320000,
+			HardLockCtxTokens:         380000,
+			WarnActiveMinutes:         150,
+			LockActiveMinutes:         210,
+			WarnToolCalls:             300,
+			LockToolCalls:             400,
+			DrainMaxToolCalls:         30,
+			DrainMaxActiveMinutes:     15,
+			ActiveGapCapSeconds:       300,
+			ExtendActiveMinutes:       30,
+			ExtendToolCalls:           60,
+			LockOnCompaction:          true,
+			MaxCompactions:            2,
+			CompactionDebounceSeconds: 120,
 		},
 		HistoryBlock: HistoryBlockConfig{
 			Enabled:                 true,

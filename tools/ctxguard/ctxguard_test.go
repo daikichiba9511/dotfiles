@@ -54,9 +54,11 @@ func setupTestEnv(t *testing.T) (string, string) {
 			"drain_max_tool_calls":     30,
 			"drain_max_active_minutes": 15,
 			"active_gap_cap_seconds":   300,
-			"extend_active_minutes":    15,
-			"extend_tool_calls":        30,
-			"lock_on_compaction":       true,
+			"extend_active_minutes":       15,
+			"extend_tool_calls":           30,
+			"lock_on_compaction":          true,
+			"max_compactions":             0,
+			"compaction_debounce_seconds": 120,
 		},
 	}
 	b, _ := json.Marshal(cfg)
@@ -826,5 +828,195 @@ func TestClaudePostToolDrainNoticeAndExtendClearsTimeDrain(t *testing.T) {
 	runClaudeHook("Stop", map[string]any{"session_id": "cl-drain", "cwd": repo}, &outStop, &errStop)
 	if sess := LoadSession("claude", "cl-drain"); getString(sess, "state") == "LOCKED" {
 		t.Fatalf("expected session to remain unlocked after extend, got %+v", sess)
+	}
+}
+
+func TestMaxCompactionsMultiLapFinalLapPctGatingAndDebounce(t *testing.T) {
+	tmp, repo := setupTestEnv(t)
+	// Override config with max_compactions=2
+	cfgPath := filepath.Join(tmp, "config.json")
+	cfg := map[string]any{
+		"thresholds": map[string]any{
+			"warn_ctx_pct":                60,
+			"lock_ctx_pct":                75,
+			"hard_lock_ctx_pct":           85,
+			"warn_ctx_tokens":             240000,
+			"lock_ctx_tokens":             320000,
+			"hard_lock_ctx_tokens":        380000,
+			"warn_active_minutes":         150,
+			"lock_active_minutes":         210,
+			"warn_tool_calls":             300,
+			"lock_tool_calls":             400,
+			"drain_max_tool_calls":        30,
+			"drain_max_active_minutes":    15,
+			"active_gap_cap_seconds":      300,
+			"extend_active_minutes":       30,
+			"extend_tool_calls":           60,
+			"lock_on_compaction":          true,
+			"max_compactions":             2,
+			"compaction_debounce_seconds": 120,
+		},
+	}
+	b, _ := json.Marshal(cfg)
+	if err := os.WriteFile(cfgPath, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := filepath.Join(tmp, "claude_cmp.jsonl")
+	_ = os.WriteFile(tr, []byte(`{"timestamp":"2026-12-10T01:00:00Z","message":{"usage":{"input_tokens":180000}}}`+"\n"), 0o644)
+
+	// Lap 1 (compactions=0 < 2): 90% ctx_pct MUST NOT trigger lock/drain so harness auto-compaction can run
+	claudeStatuslineTap(map[string]any{
+		"session_id":     "cmp-1",
+		"context_window": map[string]any{"used_percentage": 90.0},
+	})
+	dLap1 := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "claude", Event: "pre_tool", SessionID: "cmp-1", Cwd: repo, TranscriptPath: tr, ToolName: "Read",
+	})
+	if dLap1.Action != "allow" || dLap1.State == "DRAINING" || dLap1.State == "LOCKED" {
+		t.Fatalf("expected allow (not draining/locked) on lap 1 at 90%%, got %+v", dLap1)
+	}
+
+	// 1st PreCompact -> allowed (count=1 <= 2), stale 90% statusline cache ignored
+	var out1, err1 bytes.Buffer
+	rc1 := runClaudeHook("PreCompact", map[string]any{"session_id": "cmp-1", "cwd": repo, "transcript_path": tr}, &out1, &err1)
+	if rc1 != 0 {
+		t.Fatalf("expected 1st PreCompact allowed, got rc=%d err=%s", rc1, err1.String())
+	}
+
+	// Immediately append compact_boundary + sharp token drop -> MUST be debounced (no double-count!)
+	f, _ := os.OpenFile(tr, os.O_APPEND|os.O_WRONLY, 0o644)
+	_, _ = f.WriteString(`{"timestamp":"2026-12-10T01:01:00Z","type":"system","subtype":"compact_boundary"}` + "\n")
+	_, _ = f.WriteString(`{"timestamp":"2026-12-10T01:01:02Z","message":{"usage":{"input_tokens":28000}}}` + "\n")
+	_ = f.Close()
+
+	var outPost1, errPost1 bytes.Buffer
+	runClaudeHook("PostToolUse", map[string]any{
+		"session_id": "cmp-1", "cwd": repo, "transcript_path": tr, "tool_name": "Read",
+	}, &outPost1, &errPost1)
+	sess1 := LoadSession("claude", "cmp-1")
+	if sessionCompactionCount(sess1) != 1 {
+		t.Fatalf("expected compaction_count=1 after debounced boundary+drop, got %d", sessionCompactionCount(sess1))
+	}
+	if !strings.Contains(outPost1.String(), "Compaction 1/2") {
+		t.Fatalf("expected Compaction 1/2 INFO notice, got: %s", outPost1.String())
+	}
+	if _, hasPct := getFloatOK(sess1, "ctx_pct"); hasPct {
+		t.Fatalf("expected stale pre-compaction ctx_pct to stay ignored, got %v", sess1["ctx_pct"])
+	}
+
+	// Simulate time passing past debounce window, then 2nd PreCompact -> allowed (final lap, count=2)
+	_ = LockedJSON(SessionPath("claude", "cmp-1"), func(s map[string]any) error {
+		s["last_compaction_at"] = float64(time.Now().Unix()) - 300
+		return nil
+	})
+	var out2, err2 bytes.Buffer
+	rc2 := runClaudeHook("PreCompact", map[string]any{"session_id": "cmp-1", "cwd": repo, "transcript_path": tr}, &out2, &err2)
+	if rc2 != 0 {
+		t.Fatalf("expected 2nd PreCompact allowed (final lap), got rc=%d err=%s", rc2, err2.String())
+	}
+	var outPost2, errPost2 bytes.Buffer
+	runClaudeHook("PostToolUse", map[string]any{
+		"session_id": "cmp-1", "cwd": repo, "transcript_path": tr, "tool_name": "Read",
+	}, &outPost2, &errPost2)
+	if !strings.Contains(outPost2.String(), "Compaction 2/2") {
+		t.Fatalf("expected Compaction 2/2 final-lap WARN notice, got: %s", outPost2.String())
+	}
+
+	// Fresh statusline update on final lap at 78% -> NOW ctx_pct gating activates and enters DRAINING
+	time.Sleep(10 * time.Millisecond)
+	badge := claudeStatuslineTap(map[string]any{
+		"session_id":     "cmp-1",
+		"context_window": map[string]any{"used_percentage": 78.0},
+	})
+	if !strings.Contains(badge, "c2") {
+		t.Fatalf("expected badge to include c2, got %q", badge)
+	}
+	dFinal := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "claude", Event: "pre_tool", SessionID: "cmp-1", Cwd: repo, TranscriptPath: tr, ToolName: "Read",
+	})
+	if dFinal.Action != "allow" || dFinal.State != "DRAINING" {
+		t.Fatalf("expected DRAINING at 78%% on final lap, got %+v", dFinal)
+	}
+
+	// 3rd PreCompact (count=3 > 2) -> immediate hard lock (exit 2) + metric records compaction_count
+	_ = LockedJSON(SessionPath("claude", "cmp-1"), func(s map[string]any) error {
+		s["last_compaction_at"] = float64(time.Now().Unix()) - 300
+		return nil
+	})
+	var out3, err3 bytes.Buffer
+	rc3 := runClaudeHook("PreCompact", map[string]any{"session_id": "cmp-1", "cwd": repo, "transcript_path": tr}, &out3, &err3)
+	if rc3 != 2 || !strings.Contains(err3.String(), "compaction_detected (3>2)") {
+		t.Fatalf("expected exit 2 on 3rd PreCompact, got rc=%d err=%q", rc3, err3.String())
+	}
+	metricsRaw, err := os.ReadFile(filepath.Join(tmp, "state", "metrics.jsonl"))
+	if err != nil || !strings.Contains(string(metricsRaw), `"compaction_count":3`) {
+		t.Fatalf("expected compaction_count:3 in metrics.jsonl, err=%v content=%s", err, string(metricsRaw))
+	}
+}
+
+func TestAgyTokenDropCompactionMultiLapAnd1MAbsoluteCap(t *testing.T) {
+	tmp, repo := setupTestEnv(t)
+	cfgPath := filepath.Join(tmp, "config.json")
+	cfg := map[string]any{
+		"thresholds": map[string]any{
+			"warn_ctx_pct":                60,
+			"lock_ctx_pct":                75,
+			"hard_lock_ctx_pct":           85,
+			"warn_ctx_tokens":             120000,
+			"lock_ctx_tokens":             160000,
+			"hard_lock_ctx_tokens":        200000,
+			"warn_active_minutes":         150,
+			"lock_active_minutes":         210,
+			"warn_tool_calls":             300,
+			"lock_tool_calls":             400,
+			"drain_max_tool_calls":        30,
+			"drain_max_active_minutes":    15,
+			"active_gap_cap_seconds":      300,
+			"extend_active_minutes":       30,
+			"extend_tool_calls":           60,
+			"lock_on_compaction":          true,
+			"max_compactions":             2,
+			"compaction_debounce_seconds": 120,
+		},
+	}
+	b, _ := json.Marshal(cfg)
+	_ = os.WriteFile(cfgPath, b, 0o644)
+
+	// 1) 1M window model: even on lap 1 (compactions=0 < 2), absolute ctx_tokens cap still enforces DRAINING
+	tr1m := filepath.Join(tmp, "agy_1m.jsonl")
+	_ = os.WriteFile(tr1m, []byte(`{"created_at":"2026-12-10T01:00:00Z","input_tokens":165000}`+"\n"), 0o644)
+	agyStatuslineTap(map[string]any{"conversationId": "agy-1m", "context_window": map[string]any{"used_percentage": 16.5}})
+	d1m := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_tool", SessionID: "agy-1m", Cwd: repo, TranscriptPath: tr1m, ToolName: "read_file",
+	})
+	if d1m.Action != "allow" || d1m.State != "DRAINING" {
+		t.Fatalf("expected 1M absolute ctx_tokens cap to trigger DRAINING on lap 1, got %+v", d1m)
+	}
+
+	// 2) Token-drop heuristic increments compaction_count once and resets lap_max_ctx_tokens (no repeat false trigger)
+	trDrop := filepath.Join(tmp, "agy_drop.jsonl")
+	_ = os.WriteFile(trDrop, []byte(`{"created_at":"2026-12-10T01:00:00Z","input_tokens":140000}`+"\n"), 0o644)
+	HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "pre_invocation", InvocationNum: 0, SessionID: "agy-drop", Cwd: repo, TranscriptPath: trDrop, PromptText: "Investigate"})
+
+	f, _ := os.OpenFile(trDrop, os.O_APPEND|os.O_WRONLY, 0o644)
+	_, _ = f.WriteString(`{"created_at":"2026-12-10T01:05:00Z","input_tokens":30000}` + "\n")
+	_ = f.Close()
+	dDrop := HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "pre_invocation", InvocationNum: 1, SessionID: "agy-drop", Cwd: repo, TranscriptPath: trDrop})
+	if dDrop.Action != "warn_once" || !strings.Contains(dDrop.SystemNotice, "Compaction 1/2") {
+		t.Fatalf("expected Compaction 1/2 notice after token drop, got %+v", dDrop)
+	}
+
+	// Advance past debounce; subsequent low token reading (35k) must NOT re-trigger compaction
+	_ = LockedJSON(SessionPath("agy", "agy-drop"), func(s map[string]any) error {
+		s["last_compaction_at"] = float64(time.Now().Unix()) - 300
+		return nil
+	})
+	f2, _ := os.OpenFile(trDrop, os.O_APPEND|os.O_WRONLY, 0o644)
+	_, _ = f2.WriteString(`{"created_at":"2026-12-10T01:10:00Z","input_tokens":35000}` + "\n")
+	_ = f2.Close()
+	HandleNormalizedEvent(NormalizedEvent{Harness: "agy", Event: "pre_invocation", InvocationNum: 2, SessionID: "agy-drop", Cwd: repo, TranscriptPath: trDrop})
+	if sess := LoadSession("agy", "agy-drop"); sessionCompactionCount(sess) != 1 {
+		t.Fatalf("expected compaction_count to stay 1 after lap_max reset, got %d", sessionCompactionCount(sess))
 	}
 }

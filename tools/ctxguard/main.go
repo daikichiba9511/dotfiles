@@ -117,6 +117,7 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if limit > 15 {
 			limit = 15
 		}
+		cfg := LoadConfig()
 		for _, s := range sessions[:limit] {
 			mins := getFloat(s, "active_seconds") / 60.0
 			pct := "-"
@@ -128,9 +129,9 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if getBool(s, "extended") {
 				ext = " [extended]"
 			}
-			_, _ = fmt.Fprintf(stdout, "%s:%s  state=%s%s  ctx=%s/%dtok  active=%.1fm  tools=%d  cwd=%s\n",
+			_, _ = fmt.Fprintf(stdout, "%s:%s  state=%s%s  ctx=%s/%dtok  cmp=%d/%d  active=%.1fm  tools=%d  cwd=%s\n",
 				getString(s, "harness"), getString(s, "session_id"), getString(s, "state"), ext,
-				pct, toks, mins, getInt(s, "tool_calls"), getString(s, "cwd"))
+				pct, toks, sessionCompactionCount(s), cfg.Thresholds.MaxCompactions, mins, getInt(s, "tool_calls"), getString(s, "cwd"))
 		}
 		return 0
 
@@ -203,8 +204,8 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 			_, _ = fmt.Fprintf(stdout, "Extended %s:%s once: +%gm active time, +%d tool calls. (Context token cap and compaction lock remain enforced.)\n",
 				harness, sid, th.ExtendActiveMinutes, th.ExtendToolCalls)
-			_, _ = fmt.Fprintf(stdout, "Remaining until lock: ctx_pct=%s | ctx_tokens=%s | active=%s | tools=%s\n",
-				pctStr, tokStr, minStr, toolStr)
+			_, _ = fmt.Fprintf(stdout, "Remaining until lock: ctx_pct=%s | ctx_tokens=%s | active=%s | tools=%s | compactions=%d/%d\n",
+				pctStr, tokStr, minStr, toolStr, sessionCompactionCount(sess), th.MaxCompactions)
 			return nil
 		})
 		if errMsg != "" {

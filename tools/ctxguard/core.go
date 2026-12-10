@@ -75,7 +75,40 @@ func findCodexTranscript(sessionID string) string {
 	return matches[len(matches)-1]
 }
 
-func updateTranscriptUsage(harness string, session map[string]any, transcriptPath string) {
+func sessionCompactionCount(session map[string]any) int {
+	c := getInt(session, "compaction_count")
+	if c == 0 && getBool(session, "compaction_detected") {
+		return 1
+	}
+	return c
+}
+
+func recordCompactionEvent(session map[string]any, now, debounceSec float64, currCtx int) bool {
+	if debounceSec < 0 {
+		debounceSec = 0
+	}
+	lastAt := getFloat(session, "last_compaction_at")
+	if lastAt > 0 && debounceSec > 0 && (now-lastAt) < debounceSec {
+		if currCtx > 0 {
+			session["lap_max_ctx_tokens"] = currCtx
+		}
+		return false
+	}
+	count := sessionCompactionCount(session) + 1
+	session["compaction_count"] = count
+	session["compaction_detected"] = true
+	session["last_compaction_at"] = now
+	if currCtx > 0 {
+		session["lap_max_ctx_tokens"] = currCtx
+	} else {
+		session["lap_max_ctx_tokens"] = 0
+	}
+	// Clear pre-compaction ctx_pct so stale statusline cache does not trigger false lock
+	session["ctx_pct"] = nil
+	return true
+}
+
+func updateTranscriptUsage(harness string, session map[string]any, transcriptPath string, now, debounceSec float64) {
 	if transcriptPath == "" && harness == "codex" {
 		transcriptPath = getString(session, "transcript_path")
 		if transcriptPath == "" {
@@ -116,6 +149,19 @@ func updateTranscriptUsage(harness string, session map[string]any, transcriptPat
 	session["transcript_offset"] = newOffset
 	prevCtx := getInt(session, "ctx_tokens")
 
+	recordTokens := func(curr int) {
+		if curr <= 0 {
+			return
+		}
+		session["ctx_tokens"] = curr
+		if curr > getInt(session, "max_seen_ctx_tokens") {
+			session["max_seen_ctx_tokens"] = curr
+		}
+		if curr > getInt(session, "lap_max_ctx_tokens") {
+			session["lap_max_ctx_tokens"] = curr
+		}
+	}
+
 	for _, line := range strings.Split(string(chunk), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -142,7 +188,7 @@ func updateTranscriptUsage(harness string, session map[string]any, transcriptPat
 			if getString(obj, "type") == "event_msg" && payload != nil {
 				ptype := getString(payload, "type")
 				if ptype == "context_compacted" || ptype == "compacted" {
-					session["compaction_detected"] = true
+					recordCompactionEvent(session, now, debounceSec, 0)
 				} else if ptype == "token_count" {
 					if info := getMap(payload, "info"); info != nil {
 						if lastU := getMap(info, "last_token_usage"); lastU != nil {
@@ -156,12 +202,7 @@ func updateTranscriptUsage(harness string, session map[string]any, transcriptPat
 							if curr <= 0 {
 								curr = tot
 							}
-							if curr > 0 {
-								session["ctx_tokens"] = curr
-								if curr > getInt(session, "max_seen_ctx_tokens") {
-									session["max_seen_ctx_tokens"] = curr
-								}
-							}
+							recordTokens(curr)
 						}
 						if ctxWin, ok := getFloatOK(info, "model_context_window"); ok && ctxWin > 0 {
 							session["model_context_window"] = int(ctxWin)
@@ -178,17 +219,12 @@ func updateTranscriptUsage(harness string, session map[string]any, transcriptPat
 				session["is_subagent"] = true
 			}
 			if getString(obj, "type") == "system" && getString(obj, "subtype") == "compact_boundary" {
-				session["compaction_detected"] = true
+				recordCompactionEvent(session, now, debounceSec, 0)
 			}
 			if msg := getMap(obj, "message"); msg != nil {
 				if u := getMap(msg, "usage"); u != nil {
 					curr := getInt(u, "input_tokens") + getInt(u, "cache_creation_input_tokens") + getInt(u, "cache_read_input_tokens")
-					if curr > 0 {
-						session["ctx_tokens"] = curr
-						if curr > getInt(session, "max_seen_ctx_tokens") {
-							session["max_seen_ctx_tokens"] = curr
-						}
-					}
+					recordTokens(curr)
 				}
 			}
 
@@ -206,19 +242,17 @@ func updateTranscriptUsage(harness string, session map[string]any, transcriptPat
 			} else {
 				curr = cacheR
 			}
-			if curr > 0 {
-				session["ctx_tokens"] = curr
-				if curr > getInt(session, "max_seen_ctx_tokens") {
-					session["max_seen_ctx_tokens"] = curr
-				}
-			}
+			recordTokens(curr)
 		}
 	}
 
 	currCtx := getInt(session, "ctx_tokens")
-	maxSeen := getInt(session, "max_seen_ctx_tokens")
-	if maxSeen >= 80000 && prevCtx >= 80000 && currCtx > 0 && currCtx < int(float64(maxSeen)*0.60) {
-		session["compaction_detected"] = true
+	lapMax := getInt(session, "lap_max_ctx_tokens")
+	if lapMax == 0 {
+		lapMax = getInt(session, "max_seen_ctx_tokens")
+	}
+	if lapMax >= 80000 && prevCtx >= 80000 && currCtx > 0 && currCtx < int(float64(lapMax)*0.60) {
+		recordCompactionEvent(session, now, debounceSec, currCtx)
 	}
 }
 
@@ -226,6 +260,11 @@ func refreshStatuslineUsage(harness, sessionID string, session map[string]any) {
 	cached := LoadStatuslineCache(harness, sessionID, 90.0)
 	if cached == nil {
 		return
+	}
+	if lastCmp := getFloat(session, "last_compaction_at"); lastCmp > 0 {
+		if updatedAt, ok := getFloatOK(cached, "updated_at"); ok && updatedAt < lastCmp {
+			return
+		}
 	}
 	if pct, ok := getFloatOK(cached, "used_percentage"); ok && pct >= 0 {
 		session["ctx_pct"] = math.Round(pct*10.0) / 10.0
@@ -486,6 +525,14 @@ func checkThresholds(session map[string]any, cfg Config) ThresholdCheck {
 	activeMin := activeSec / 60.0
 	toolCalls := getInt(session, "tool_calls")
 
+	maxCompactions := th.MaxCompactions
+	if maxCompactions < 0 {
+		maxCompactions = 0
+	}
+	compactionCount := sessionCompactionCount(session)
+	// ctx_pct gating only applies on the final lap so earlier laps can reach natural auto-compaction.
+	isFinalLap := !th.LockOnCompaction || compactionCount >= maxCompactions
+
 	lockActiveMin := th.LockActiveMinutes
 	lockTools := th.LockToolCalls
 	if extended {
@@ -497,9 +544,13 @@ func checkThresholds(session map[string]any, cfg Config) ThresholdCheck {
 	var res ThresholdCheck
 
 	// HARD LOCK checks (immediate stop even mid-turn; never extended)
-	if th.LockOnCompaction && getBool(session, "compaction_detected") {
-		res.HardLockReason = "compaction_detected"
-	} else if hasPct && ctxPct >= hardPct {
+	if th.LockOnCompaction && compactionCount > maxCompactions {
+		if maxCompactions == 0 {
+			res.HardLockReason = "compaction_detected"
+		} else {
+			res.HardLockReason = fmt.Sprintf("compaction_detected (%d>%d)", compactionCount, maxCompactions)
+		}
+	} else if isFinalLap && hasPct && ctxPct >= hardPct {
 		res.HardLockReason = fmt.Sprintf("hard_ctx_pct=%.1f%%>=%.0f%%", ctxPct, hardPct)
 	} else if ctxTokens >= hardToks {
 		res.HardLockReason = fmt.Sprintf("hard_ctx_tokens=%d>=%d", ctxTokens, hardToks)
@@ -514,7 +565,7 @@ func checkThresholds(session map[string]any, cfg Config) ThresholdCheck {
 	}
 
 	// SOFT LOCK checks (trigger DRAINING mid-turn; lock at turn boundary/Stop)
-	if hasPct && ctxPct >= th.LockCtxPct {
+	if isFinalLap && hasPct && ctxPct >= th.LockCtxPct {
 		res.SoftLockReason = fmt.Sprintf("ctx_pct=%.1f%%>=%.0f%%", ctxPct, th.LockCtxPct)
 	} else if ctxTokens >= th.LockCtxTokens {
 		res.SoftLockReason = fmt.Sprintf("ctx_tokens=%d>=%d", ctxTokens, th.LockCtxTokens)
@@ -525,7 +576,7 @@ func checkThresholds(session map[string]any, cfg Config) ThresholdCheck {
 	}
 
 	// WARN checks
-	if hasPct && ctxPct >= th.WarnCtxPct {
+	if isFinalLap && hasPct && ctxPct >= th.WarnCtxPct {
 		res.WarnReason = fmt.Sprintf("ctx_pct=%.1f%%>=%.0f%%", ctxPct, th.WarnCtxPct)
 	} else if ctxTokens >= th.WarnCtxTokens {
 		res.WarnReason = fmt.Sprintf("ctx_tokens=%d>=%d", ctxTokens, th.WarnCtxTokens)
@@ -545,16 +596,17 @@ func lockSessionWithHandoff(session map[string]any, ev NormalizedEvent, lockReas
 	session["handoff_path"] = savedPath
 	session["handoff_id"] = getString(handoff, "handoff_id")
 	_ = AppendMetric(map[string]any{
-		"timestamp":       time.Now().Format(time.RFC3339),
-		"harness":         ev.Harness,
-		"session_id":      ev.SessionID,
-		"stop_reason":     lockReason,
-		"peak_ctx_tokens": getInt(session, "max_seen_ctx_tokens"),
-		"ctx_pct":         session["ctx_pct"],
-		"active_min":      math.Round((getFloat(session, "active_seconds")/60.0)*10.0) / 10.0,
-		"tool_calls":      getInt(session, "tool_calls"),
-		"extended":        getBool(session, "extended"),
-		"handoff_id":      getString(handoff, "handoff_id"),
+		"timestamp":        time.Now().Format(time.RFC3339),
+		"harness":          ev.Harness,
+		"session_id":       ev.SessionID,
+		"stop_reason":      lockReason,
+		"peak_ctx_tokens":  getInt(session, "max_seen_ctx_tokens"),
+		"ctx_pct":          session["ctx_pct"],
+		"active_min":       math.Round((getFloat(session, "active_seconds")/60.0)*10.0) / 10.0,
+		"tool_calls":       getInt(session, "tool_calls"),
+		"compaction_count": sessionCompactionCount(session),
+		"extended":         getBool(session, "extended"),
+		"handoff_id":       getString(handoff, "handoff_id"),
 	})
 	return savedPath
 }
@@ -597,8 +649,11 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 			session["tool_calls"] = 0
 			session["ctx_tokens"] = 0
 			session["max_seen_ctx_tokens"] = 0
+			session["lap_max_ctx_tokens"] = 0
 			session["ctx_pct"] = nil
 			session["compaction_detected"] = false
+			session["compaction_count"] = 0
+			session["last_compaction_at"] = 0.0
 			session["extended"] = false
 			session["delivered_notices"] = []string{}
 			session["user_inputs"] = []map[string]any{}
@@ -629,7 +684,7 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 		session["active_seconds"] = math.Round((getFloat(session, "active_seconds")+delta)*100.0) / 100.0
 		session["last_event_at"] = now
 
-		updateTranscriptUsage(ev.Harness, session, ev.TranscriptPath)
+		updateTranscriptUsage(ev.Harness, session, ev.TranscriptPath, now, cfg.Thresholds.CompactionDebounceSeconds)
 		refreshStatuslineUsage(ev.Harness, ev.SessionID, session)
 
 		// Capture explicit user prompt & /reflect|/automate-me exemption
@@ -642,8 +697,12 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 						"timestamp": time.Now().Format(time.RFC3339),
 						"raw_text":  truncateRunes(cleanPrompt, 4000),
 					})
-					if len(inputs) > 20 {
-						inputs = inputs[:20]
+					if len(inputs) > 40 {
+						// Preserve initial requirement + latest 39 turns so late corrections are never dropped
+						trimmed := make([]map[string]any, 0, 40)
+						trimmed = append(trimmed, inputs[0])
+						trimmed = append(trimmed, inputs[len(inputs)-39:]...)
+						inputs = trimmed
 					}
 					session["user_inputs"] = inputs
 				}
@@ -668,7 +727,7 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 		}
 
 		if ev.Event == "pre_compact" {
-			session["compaction_detected"] = true
+			recordCompactionEvent(session, now, cfg.Thresholds.CompactionDebounceSeconds, getInt(session, "ctx_tokens"))
 		}
 
 		if ev.Event == "post_tool" {
@@ -765,6 +824,32 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 			}
 			decision = HookDecision{Action: "allow", State: "DRAINING"}
 			return nil
+		}
+
+		// Compaction milestone notice (when compactions are allowed and recorded)
+		compactionCount := sessionCompactionCount(session)
+		maxCompactions := cfg.Thresholds.MaxCompactions
+		if maxCompactions < 0 {
+			maxCompactions = 0
+		}
+		if compactionCount > 0 && maxCompactions > 0 {
+			cmpKey := fmt.Sprintf("COMPACT_%d", compactionCount)
+			delivered := getStringSlice(session, "delivered_notices")
+			if !hasNotice(delivered, cmpKey) && canDeliverNotice(ev.Harness, ev.Event) {
+				delivered = append(delivered, cmpKey)
+				session["delivered_notices"] = delivered
+				var notice string
+				if cfg.Thresholds.LockOnCompaction && compactionCount >= maxCompactions {
+					session["state"] = "WARNED"
+					notice = fmt.Sprintf("[ctxguard WARN] Compaction %d/%d を検知しました（最終周です）。 残りの作業を区切りよく着地させてください。 次の上限到達（ctx_pct %.0f%% / ctx_tokens %d / 次回 Compaction）で着地フェーズ・自動ロックへ移行します。",
+						compactionCount, maxCompactions, cfg.Thresholds.LockCtxPct, cfg.Thresholds.LockCtxTokens)
+				} else {
+					notice = fmt.Sprintf("[ctxguard INFO] Compaction %d/%d を検知しました（残り許容 %d 回）。 圧縮により細かい制約が落ちやすいため、元の要件と実ファイルを確認しながら進めてください。",
+						compactionCount, maxCompactions, maxCompactions-compactionCount)
+				}
+				decision = HookDecision{Action: "warn_once", SystemNotice: notice, State: getString(session, "state")}
+				return nil
+			}
 		}
 
 		if tc.WarnReason != "" {
