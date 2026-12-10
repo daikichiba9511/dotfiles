@@ -189,6 +189,26 @@ agy の非対話レビューは `agy -p '/nnc-mode この差分をレビュー�
 | 一つの会話で何度か軌道修正した | [reflect](private_dot_agents/skills/reflect/SKILL.md) に「この会話を振り返って」と頼む。次の仕事でも使える判断と、どのスキルのどこを直すかが返る。提案を選んで反映を頼める。 |
 | 同じリポジトリで同種の失敗が繰り返された | [correct](private_dot_agents/skills/correct/SKILL.md) に「列を足すたびに出力側の更新が漏れる。再発を防いで」と頼む。過去の差分から共通の原因を特定し、構造や型、検査で防げるかを実際に確かめる。 |
 
+## セッション寿命管理・非汚染引き継ぎ（`ctxguard`）
+
+Codex CLI・Claude Code・Antigravity (`agy`) すべてに共通フックを接続し、長期セッションによる劣化（Context Rot）と過去履歴検索によるノイズ混入を防ぐ。設定は [`~/.config/ctxguard/config.json`](private_dot_config/ctxguard/config.json)、状態と引き継ぎはリポジトリ外の `~/.local/state/ctxguard/` に保存される。
+
+- **デフォルト上限（OR 条件）**: 警告 `55% / 120k tok / アクティブ50分 / 120 tool calls`、強制ロック `70% / 160k tok / アクティブ65分 / 150 tool calls / 初回 Compaction`（イベント間隔は5分キャップのため夜間放置では進まない）。
+- **完全機械引き継ぎ**: ロック時に旧モデルへ1文字も書かせず、ユーザーの元要件原文・リポジトリ状態・参照ファイル・鮮度 (`stale`) 判定付き検証コマンド記録を機械生成する（次アクション提案は一切引き継がない）。
+- **過去ログ遮断**: 通常セッションでは過去トランスクリプト読取を遮断し、人間が明示起動した `/reflect`・`/automate-me`（または `ctxguard allow-history`）のみ20分間許可する。
+- **成果物限定チェック**: `ctxguard check` で `.git` やメモを除外した純粋な成果物差分・生要件・先行テスト結果だけをツールなしの異ベンダー監査モデルへ渡し、忖度・修正提案なしで不整合事実だけを検証する。
+
+| コマンド | 用途 |
+| --- | --- |
+| `ctxguard status [--all]` | セッションの状態・使用率・アクティブ時間を確認 |
+| `ctxguard extend` | 人間専用の1回限り時間延長（`+15分` / `+30 tools`、トークン上限と Compaction 停止は不変） |
+| `ctxguard handoff [--lock]` | 機械生成ハンドオフを即時保存 |
+| `ctxguard check [--test-cmd "..."] [--dry-run]` | 成果物限定の第三者チェックを実行 |
+| `ctxguard resume [--raw-json]` | 最新のクリーン引き継ぎ事実シートを新セッション向けに表示 |
+| `ctxguard allow-history [--ttl-minutes 20]` | 人間専用の一時的な過去履歴読取許可 |
+
+※ Codex CLI で初めてフックを有効化／更新した後は、Codex 内で `/hooks` を実行して Trust を付与する。
+
 ## Structure
 
 ```

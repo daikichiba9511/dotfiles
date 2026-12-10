@@ -115,6 +115,19 @@ if [ -n "$CONTEXT_USED" ]; then
   OUT="${OUT} ${GRAY}|${R} ${CTX_COLOR}ctx:${CTX_INT}%${R}"
 fi
 
+# Tap ctxguard statusline cache and optional TTL badge (fail-safe)
+if [ -x "$HOME/.local/bin/ctxguard" ]; then
+  GUARD_BADGE=$(printf '%s' "$input" | "$HOME/.local/bin/ctxguard" statusline-tap agy 2>/dev/null || true)
+  if [ -n "$GUARD_BADGE" ]; then
+    BADGE_COLOR="$GRAY"
+    case "$GUARD_BADGE" in
+      LOCK*) BADGE_COLOR="$RED" ;;
+      WARN*) BADGE_COLOR="$YELLOW" ;;
+    esac
+    OUT="${OUT} ${BADGE_COLOR}[${GUARD_BADGE}]${R}"
+  fi
+fi
+
 # Quota remaining (if reported)
 if [ -n "$QUOTA_INFO" ]; then
   OUT="${OUT} ${GRAY}|${R} ${GREEN}${QUOTA_INFO}${R}"

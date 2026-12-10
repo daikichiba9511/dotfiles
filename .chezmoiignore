@@ -18,6 +18,9 @@ flake.lock
 mise.toml
 *.log
 *.zwc
+**/__pycache__
+**/*.pyc
+**/*.pyo
 private_dot_config/coc/extensions
 private_dot_config/coc/commands
 private_dot_config/coc/suggest.txt

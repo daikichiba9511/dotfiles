@@ -26,6 +26,15 @@ if [ -n "$CONTEXT_USED" ]; then
     CONTEXT_INFO="${CONTEXT_USED_INT}%"
 fi
 
+# Tap ctxguard statusline cache and optional TTL badge (fail-safe)
+GUARD_BADGE=""
+if [ -x "$HOME/.local/bin/ctxguard" ]; then
+    GUARD_BADGE=$(printf '%s' "$input" | "$HOME/.local/bin/ctxguard" statusline-tap claude 2>/dev/null || true)
+fi
+if [ -n "$GUARD_BADGE" ]; then
+    CONTEXT_INFO="${CONTEXT_INFO:+$CONTEXT_INFO }[${GUARD_BADGE}]"
+fi
+
 # Format: [Model] or [Model/effort] user@host:directory (branch) | ctx: X%
 # Cyan for model, green for user@host, blue for directory, magenta for branch, yellow for ctx
 # Dark gray (90m) for separators (: and |)

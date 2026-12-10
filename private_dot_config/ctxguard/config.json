@@ -1,0 +1,32 @@
+{
+  "thresholds": {
+    "warn_ctx_pct": 55,
+    "lock_ctx_pct": 70,
+    "warn_ctx_tokens": 120000,
+    "lock_ctx_tokens": 160000,
+    "warn_active_minutes": 50,
+    "lock_active_minutes": 65,
+    "warn_tool_calls": 120,
+    "lock_tool_calls": 150,
+    "active_gap_cap_seconds": 300,
+    "extend_active_minutes": 15,
+    "extend_tool_calls": 30,
+    "lock_on_compaction": true
+  },
+  "history_block": {
+    "enabled": true,
+    "explicit_skill_ttl_seconds": 1200,
+    "explicit_skills": ["reflect", "automate-me"]
+  },
+  "auditor": {
+    "timeout_seconds": 90,
+    "max_packet_chars": 120000,
+    "default_test_timeout_seconds": 30,
+    "cross_vendor": {
+      "claude": {"harness": "codex", "model": "gpt-6.2-astra"},
+      "codex": {"harness": "agy", "model": "gemini-4-carbon-high"},
+      "agy": {"harness": "codex", "model": "gpt-6.2-astra"}
+    },
+    "fallback": {"harness": "claude", "model": "sonnet"}
+  }
+}
