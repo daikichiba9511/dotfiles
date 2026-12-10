@@ -1,17 +1,76 @@
-#!/usr/bin/env python3
-"""Executable entrypoint for ctxguard (installed to ~/.local/bin/ctxguard)."""
+#!/bin/sh
+# POSIX launcher for ctxguard (installed to ~/.local/bin/ctxguard).
+# Bypasses project-scoped mise/venv shims on PATH so hooks work reliably in any repo.
+set -eu
 
-import os
-import sys
-from pathlib import Path
+SCRIPT_PATH="$0"
+if command -v readlink >/dev/null 2>&1; then
+  RESOLVED=$(readlink -f "$SCRIPT_PATH" 2>/dev/null || true)
+  if [ -n "$RESOLVED" ]; then
+    SCRIPT_PATH="$RESOLVED"
+  fi
+fi
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
+LIB_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../lib" && pwd)
 
-# Resolve sibling ~/.local/lib (or dotfiles source lib) without external dependencies
-_script_dir = Path(os.path.realpath(__file__)).parent
-_lib_dir = _script_dir.parent / "lib"
-if str(_lib_dir) not in sys.path:
-    sys.path.insert(0, str(_lib_dir))
+PY=""
+find_python() {
+  if [ -n "${CTXGUARD_PYTHON:-}" ] && [ -f "$CTXGUARD_PYTHON" ] && [ -x "$CTXGUARD_PYTHON" ]; then
+    PY="$CTXGUARD_PYTHON"
+    return 0
+  fi
 
-from ctxguard.cli import main  # noqa: E402
+  for cand in \
+    "${HOME:-}/.nix-profile/bin/python3" \
+    "/etc/profiles/per-user/${USER:-}/bin/python3" \
+    "/run/current-system/sw/bin/python3" \
+    "/opt/homebrew/bin/python3" \
+    "/usr/local/bin/python3" \
+    "/usr/bin/python3"
+  do
+    if [ -f "$cand" ] && [ -x "$cand" ]; then
+      PY="$cand"
+      return 0
+    fi
+  done
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+  # Direct mise install binary (avoids shims and ignores cwd's mise.toml)
+  mise_py_root="${MISE_DATA_DIR:-${HOME:-}/.local/share/mise}/installs/python"
+  if [ -d "$mise_py_root" ]; then
+    for cand in \
+      "$mise_py_root/latest/bin/python3" \
+      "$mise_py_root"/3.1*/bin/python3 \
+      "$mise_py_root"/*/bin/python3
+    do
+      if [ -f "$cand" ] && [ -x "$cand" ]; then
+        PY="$cand"
+        return 0
+      fi
+    done
+  fi
+
+  if cand=$(command -v python3 2>/dev/null) && [ -n "$cand" ] && [ -f "$cand" ] && [ -x "$cand" ]; then
+    PY="$cand"
+    return 0
+  fi
+
+  return 1
+}
+
+if ! find_python; then
+  printf 'ctxguard: python3 not found (set CTXGUARD_PYTHON to override)\n' >&2
+  case "${1:-}" in
+    hook)
+      if [ "${2:-}" = "agy" ]; then
+        printf '{}\n'
+      fi
+      exit 0
+      ;;
+    statusline-tap)
+      exit 0
+      ;;
+  esac
+  exit 127
+fi
+
+exec "$PY" -B "$LIB_DIR/ctxguard/__main__.py" "$@"

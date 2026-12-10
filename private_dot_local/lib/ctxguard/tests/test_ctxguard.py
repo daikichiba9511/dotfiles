@@ -350,6 +350,44 @@ class CtxGuardTest(unittest.TestCase):
         self.assertEqual(dec.action, "deny")
         self.assertEqual(dec.state, "AUDITOR")
 
+    def test_launcher_bypasses_broken_path_shim_and_respects_override(self) -> None:
+        launcher = Path(__file__).resolve().parents[3] / "bin" / "executable_ctxguard"
+        fake_bin = self.tmp / "fake-shims"
+        fake_bin.mkdir()
+        broken_py = fake_bin / "python3"
+        broken_py.write_text("#!/bin/sh\necho 'broken mise shim' >&2\nexit 99\n", encoding="utf-8")
+        broken_py.chmod(0o755)
+
+        env = os.environ.copy()
+        env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+        env.pop("CTXGUARD_PYTHON", None)
+        res = subprocess.run(
+            [str(launcher), "status"],
+            cwd=str(self.repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("No ctxguard sessions recorded.", res.stdout)
+
+        # CTXGUARD_PYTHON override takes priority when explicitly configured
+        marker_py = fake_bin / "custom-python3"
+        marker_py.write_text("#!/bin/sh\necho CUSTOM_PY_USED\n", encoding="utf-8")
+        marker_py.chmod(0o755)
+        env["CTXGUARD_PYTHON"] = str(marker_py)
+        res2 = subprocess.run(
+            [str(launcher), "status"],
+            cwd=str(self.repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res2.returncode, 0, msg=res2.stderr)
+        self.assertEqual(res2.stdout.strip(), "CUSTOM_PY_USED")
+
 
 if __name__ == "__main__":
     unittest.main()
