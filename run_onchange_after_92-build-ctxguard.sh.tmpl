@@ -1,0 +1,65 @@
+#!/bin/bash
+set -eu
+
+# chezmoi は生成後スクリプトの内容が変わったときだけ run_onchange を再実行する。
+# tools/ctxguard 配下のソースハッシュを埋め込み、変更時のみ Go バイナリを再ビルドする。
+# go.mod: {{ include "tools/ctxguard/go.mod" | sha256sum }}
+{{- range (glob (joinPath .chezmoi.sourceDir "tools/ctxguard/*.go")) }}
+{{- if not (hasSuffix "_test.go" .) }}
+# {{ base . }}: {{ include . | sha256sum }}
+{{- end }}
+{{- end }}
+
+SRC_DIR="{{ .chezmoi.sourceDir }}/tools/ctxguard"
+TARGET_BIN="$HOME/.local/bin/ctxguard"
+
+find_go() {
+  for cand in \
+    "$HOME/.nix-profile/bin/go" \
+    "/etc/profiles/per-user/${USER:-}/bin/go" \
+    "/run/current-system/sw/bin/go" \
+    "$HOME/.local/share/mise/installs/go/latest/bin/go" \
+    "$HOME/.local/share/mise/installs/go"/*/bin/go \
+    "/opt/homebrew/bin/go" \
+    "/usr/local/bin/go" \
+    "/usr/bin/go"
+  do
+    if [ -f "$cand" ] && [ -x "$cand" ]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  if cand=$(command -v go 2>/dev/null) && [ -f "$cand" ] && [ -x "$cand" ]; then
+    printf '%s\n' "$cand"
+    return 0
+  fi
+  return 1
+}
+
+GO_BIN="$(find_go || true)"
+{{ if eq .environment_profile "mise" -}}
+if [ -z "$GO_BIN" ] && [ -x "$HOME/.local/bin/mise" ]; then
+  echo "==> Installing Go via mise for ctxguard build..."
+  "$HOME/.local/bin/mise" install -y go
+  GO_BIN="$(find_go || true)"
+fi
+{{ end -}}
+
+if [ -z "$GO_BIN" ]; then
+  echo "==> go not found, skipping ctxguard build" >&2
+  exit 1
+fi
+
+mkdir -p "$HOME/.local/bin"
+TMP_BIN="$HOME/.local/bin/.ctxguard.tmp.$$"
+trap 'rm -f "$TMP_BIN"' EXIT
+
+echo "==> Building ctxguard ($("$GO_BIN" version))..."
+(
+  cd "$SRC_DIR"
+  "$GO_BIN" build -trimpath -ldflags="-s -w" -o "$TMP_BIN" .
+)
+chmod 755 "$TMP_BIN"
+mv -f "$TMP_BIN" "$TARGET_BIN"
+trap - EXIT
+echo "==> Installed $TARGET_BIN"

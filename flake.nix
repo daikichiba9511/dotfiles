@@ -107,6 +107,7 @@
           neovim-unwrapped
           ghq
           typst
+          go
           bun
           # markdown LSP/lint CLIs (consumed by nvim efm-langserver / nvim-lint)
           markdownlint-cli2

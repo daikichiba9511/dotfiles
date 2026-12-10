@@ -13,6 +13,7 @@ Library/LaunchAgents
 # 共通除外
 README.md
 experiments
+tools
 flake.nix
 flake.lock
 mise.toml

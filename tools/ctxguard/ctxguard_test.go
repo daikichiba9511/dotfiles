@@ -1,0 +1,563 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func initTempGitRepo(t *testing.T, base string) string {
+	t.Helper()
+	repo := filepath.Join(base, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	run("init", "-q")
+	run("config", "user.email", "test@example.com")
+	run("config", "user.name", "Tester")
+	if err := os.WriteFile(filepath.Join(repo, "src", "auth.py"), []byte("def verify(x):\n    return x > 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", ".")
+	run("commit", "-q", "-m", "initial commit")
+	return repo
+}
+
+func setupTestEnv(t *testing.T) (string, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	stateDir := filepath.Join(tmp, "state")
+	cfgPath := filepath.Join(tmp, "config.json")
+	cfg := map[string]any{
+		"thresholds": map[string]any{
+			"warn_ctx_pct":           55,
+			"lock_ctx_pct":           70,
+			"warn_ctx_tokens":        120000,
+			"lock_ctx_tokens":        160000,
+			"warn_active_minutes":    50,
+			"lock_active_minutes":    65,
+			"warn_tool_calls":        120,
+			"lock_tool_calls":        150,
+			"active_gap_cap_seconds": 300,
+			"extend_active_minutes":  15,
+			"extend_tool_calls":      30,
+			"lock_on_compaction":     true,
+		},
+	}
+	b, _ := json.Marshal(cfg)
+	if err := os.WriteFile(cfgPath, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CTXGUARD_STATE_DIR", stateDir)
+	t.Setenv("CTXGUARD_CONFIG", cfgPath)
+	t.Setenv("CTXGUARD_PUEUE_BIN", "")
+	t.Setenv("CTXGUARD_ROLE", "")
+	t.Setenv("CTXGUARD_DEPTH", "")
+	repo := initTempGitRepo(t, tmp)
+	return tmp, repo
+}
+
+func TestAgyWarnOnceAnd1MAbsoluteTokenLock(t *testing.T) {
+	tmp, repo := setupTestEnv(t)
+	tr := filepath.Join(tmp, "agy_transcript.jsonl")
+	if err := os.WriteFile(tr, []byte(`{"created_at":"2026-12-10T01:00:00Z","input_tokens":125000}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// statusLine reports 12.5% (1M window) — absolute token cap MUST still trigger WARN!
+	agyStatuslineTap(map[string]any{
+		"conversationId": "conv-1",
+		"context_window": map[string]any{"used_percentage": 12.5},
+	})
+
+	var out1 bytes.Buffer
+	rc1 := runAgyHook("PreInvocation", map[string]any{
+		"conversationId": "conv-1",
+		"cwd":            repo,
+		"transcriptPath": tr,
+		"lastUserInput":  "Fix auth",
+	}, &out1)
+	if rc1 != 0 {
+		t.Fatalf("rc1 = %d", rc1)
+	}
+	var res1 map[string]any
+	if err := json.Unmarshal(out1.Bytes(), &res1); err != nil {
+		t.Fatal(err)
+	}
+	steps := getMapSlice(res1, "injectSteps")
+	if len(steps) == 0 || !strings.Contains(getString(getMap(steps[0], "systemMessage"), "systemMessage"), "WARN") {
+		t.Fatalf("expected WARN injectSteps, got: %s", out1.String())
+	}
+
+	// Second invocation at same level must NOT inject again
+	var out2 bytes.Buffer
+	runAgyHook("PreInvocation", map[string]any{
+		"conversationId": "conv-1",
+		"cwd":            repo,
+		"transcriptPath": tr,
+		"lastUserInput":  "Fix auth",
+	}, &out2)
+	if strings.TrimSpace(out2.String()) != "{}" {
+		t.Fatalf("expected empty {}, got: %s", out2.String())
+	}
+
+	// Cross 160k tokens -> LOCKED + terminate + mechanical handoff
+	f, err := os.OpenFile(tr, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"created_at":"2026-12-10T01:05:00Z","input_tokens":165000}` + "\n")
+	_ = f.Close()
+
+	var out3 bytes.Buffer
+	runAgyHook("PreInvocation", map[string]any{
+		"conversationId": "conv-1",
+		"cwd":            repo,
+		"transcriptPath": tr,
+		"lastUserInput":  "Continue",
+	}, &out3)
+	var res3 map[string]any
+	_ = json.Unmarshal(out3.Bytes(), &res3)
+	if getString(res3, "terminationBehavior") != "terminate" {
+		t.Fatalf("expected terminate, got: %s", out3.String())
+	}
+
+	// Subsequent PreToolUse must be denied
+	var out4 bytes.Buffer
+	runAgyHook("PreToolUse", map[string]any{
+		"conversationId": "conv-1",
+		"cwd":            repo,
+		"toolCall":       map[string]any{"name": "edit_file", "args": map[string]any{"Path": "src/auth.py"}},
+	}, &out4)
+	var res4 map[string]any
+	_ = json.Unmarshal(out4.Bytes(), &res4)
+	if getString(res4, "decision") != "deny" {
+		t.Fatalf("expected deny, got: %s", out4.String())
+	}
+
+	// Mechanical handoff saved with raw user input and zero model prose
+	realRepo := resolveRealPath(repo)
+	hf := LoadLatestHandoff(realRepo, "master")
+	if hf == nil {
+		hf = LoadLatestHandoff(realRepo, "main")
+	}
+	if hf == nil {
+		t.Fatal("expected handoff to be saved")
+	}
+	inputs := getMapSlice(hf, "user_inputs")
+	if len(inputs) == 0 || getString(inputs[0], "raw_text") != "Fix auth" {
+		t.Fatalf("unexpected user_inputs: %v", inputs)
+	}
+	if _, ok := hf["model_facts"]; ok {
+		t.Fatal("handoff must not contain model_facts")
+	}
+	if _, ok := hf["next_steps"]; ok {
+		t.Fatal("handoff must not contain next_steps")
+	}
+}
+
+func TestClaudePreCompactLocksAndBlocks(t *testing.T) {
+	_, repo := setupTestEnv(t)
+	var out, errBuf bytes.Buffer
+	rc := runClaudeHook("PreCompact", map[string]any{"session_id": "cl-1", "cwd": repo}, &out, &errBuf)
+	if rc != 2 || !strings.Contains(errBuf.String(), "compaction_detected") {
+		t.Fatalf("expected exit 2 with compaction_detected, got rc=%d err=%q", rc, errBuf.String())
+	}
+
+	var out2, errBuf2 bytes.Buffer
+	rc2 := runClaudeHook("PreToolUse", map[string]any{
+		"session_id": "cl-1",
+		"cwd":        repo,
+		"tool_name":  "Bash",
+		"tool_input": map[string]any{"command": "ls"},
+	}, &out2, &errBuf2)
+	if rc2 != 2 {
+		t.Fatalf("expected exit 2 on subsequent PreToolUse, got %d", rc2)
+	}
+}
+
+func TestCodexTokenCountAndDenySchema(t *testing.T) {
+	tmp, repo := setupTestEnv(t)
+	tr := filepath.Join(tmp, "rollout-codex-1.jsonl")
+	line := `{"timestamp":"2026-12-10T01:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":182000,"cached_input_tokens":100000,"output_tokens":1200,"total_tokens":183200},"model_context_window":258400}}}` + "\n"
+	if err := os.WriteFile(tr, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	rc := runCodexHook("PreToolUse", map[string]any{
+		"session_id":      "cdx-1",
+		"cwd":             repo,
+		"transcript_path": tr,
+		"tool_name":       "Bash",
+		"tool_input":      map[string]any{"command": "pytest"},
+	}, &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("rc=%d", rc)
+	}
+	var res map[string]any
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("invalid json: %s", out.String())
+	}
+	if getString(getMap(res, "hookSpecificOutput"), "permissionDecision") != "deny" {
+		t.Fatalf("expected deny, got: %s", out.String())
+	}
+}
+
+func TestOvernightIdleCappedAndExtendOnlyAddsTime(t *testing.T) {
+	_, repo := setupTestEnv(t)
+	HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "session_start", SessionID: "idle-1", Cwd: repo})
+
+	_ = LockedJSON(SessionPath("claude", "idle-1"), func(sess map[string]any) error {
+		sess["last_event_at"] = float64(time.Now().Unix()) - 12*3600
+		return nil
+	})
+	dec := HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "user_prompt", SessionID: "idle-1", Cwd: repo, PromptText: "Good morning"})
+	if dec.Action != "allow" {
+		t.Fatalf("expected allow after overnight idle, got %+v", dec)
+	}
+	sess := LoadSession("claude", "idle-1")
+	if getFloat(sess, "active_seconds") > 301.0 {
+		t.Fatalf("expected active_seconds <= 301, got %f", getFloat(sess, "active_seconds"))
+	}
+
+	_ = LockedJSON(SessionPath("claude", "idle-1"), func(s map[string]any) error {
+		s["active_seconds"] = 55.0 * 60.0
+		return nil
+	})
+	decWarn := HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "user_prompt", SessionID: "idle-1", Cwd: repo, PromptText: "Almost done"})
+	if decWarn.Action != "warn_once" {
+		t.Fatalf("expected warn_once, got %+v", decWarn)
+	}
+
+	var out, errBuf bytes.Buffer
+	rc := runCLI([]string{"extend", "--session", "claude:idle-1"}, strings.NewReader(""), &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("extend failed rc=%d err=%s", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "+15m") || !strings.Contains(out.String(), "Remaining until lock:") || !strings.Contains(out.String(), "active=25.0m left (55.0/80m)") {
+		t.Fatalf("unexpected extend output: %s", out.String())
+	}
+
+	_ = LockedJSON(SessionPath("claude", "idle-1"), func(s map[string]any) error {
+		s["active_seconds"] = 70.0 * 60.0
+		return nil
+	})
+	decOK := HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "pre_tool", SessionID: "idle-1", Cwd: repo, ToolName: "Read", ToolInput: map[string]any{"file_path": "src/auth.py"}})
+	if decOK.Action != "allow" {
+		t.Fatalf("expected allow at 70m extended, got %+v", decOK)
+	}
+
+	_ = LockedJSON(SessionPath("claude", "idle-1"), func(s map[string]any) error {
+		s["ctx_tokens"] = 161000
+		return nil
+	})
+	decLock := HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "pre_tool", SessionID: "idle-1", Cwd: repo, ToolName: "Read", ToolInput: map[string]any{"file_path": "src/auth.py"}})
+	if decLock.Action != "deny" {
+		t.Fatalf("expected deny at 161k tokens even when extended, got %+v", decLock)
+	}
+}
+
+func TestHistoryBlockReflectExemptionAndAgyCurrentArtifacts(t *testing.T) {
+	_, repo := setupTestEnv(t)
+	home, _ := os.UserHomeDir()
+
+	d1 := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "claude", Event: "pre_tool", SessionID: "hist-1", Cwd: repo,
+		ToolName: "Read", ToolInput: map[string]any{"file_path": filepath.Join(home, ".claude", "projects", "foo", "old.jsonl")},
+	})
+	if d1.Action != "deny" {
+		t.Fatalf("expected deny on old transcript, got %+v", d1)
+	}
+
+	dExt := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "claude", Event: "pre_tool", SessionID: "hist-1", Cwd: repo,
+		ToolName: "Bash", ToolInput: map[string]any{"command": "ctxguard extend"},
+	})
+	if dExt.Action != "deny" {
+		t.Fatalf("expected deny on self-extend, got %+v", dExt)
+	}
+
+	HandleNormalizedEvent(NormalizedEvent{
+		Harness: "claude", Event: "user_prompt", SessionID: "hist-1", Cwd: repo,
+		PromptText: "/reflect このセッションを振り返って",
+	})
+	d2 := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "claude", Event: "pre_tool", SessionID: "hist-1", Cwd: repo,
+		ToolName: "Read", ToolInput: map[string]any{"file_path": filepath.Join(home, ".claude", "projects", "foo", "old.jsonl")},
+	})
+	if d2.Action != "allow" {
+		t.Fatalf("expected allow after /reflect, got %+v", d2)
+	}
+
+	dArt := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_tool", SessionID: "agy-cur", Cwd: repo,
+		ToolName: "read_file", ToolInput: map[string]any{"Path": filepath.Join(home, ".gemini", "antigravity-cli", "brain", "agy-cur", "spec.md")},
+	})
+	if dArt.Action != "allow" {
+		t.Fatalf("expected allow on current agy artifact, got %+v", dArt)
+	}
+	dOwnTr := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_tool", SessionID: "agy-cur", Cwd: repo,
+		ToolName: "read_file", ToolInput: map[string]any{"Path": filepath.Join(home, ".gemini", "antigravity-cli", "brain", "agy-cur", ".system_generated", "logs", "transcript.jsonl")},
+	})
+	if dOwnTr.Action != "deny" {
+		t.Fatalf("expected deny on own agy transcript, got %+v", dOwnTr)
+	}
+	dOther := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_tool", SessionID: "agy-cur", Cwd: repo,
+		ToolName: "read_file", ToolInput: map[string]any{"Path": filepath.Join(home, ".gemini", "antigravity-cli", "brain", "other-conv", "spec.md")},
+	})
+	if dOther.Action != "deny" {
+		t.Fatalf("expected deny on other agy conv, got %+v", dOther)
+	}
+}
+
+func TestStaleCheckReceiptAndCommandSanitization(t *testing.T) {
+	_, repo := setupTestEnv(t)
+	if got := SanitizeCommand("pytest -q # model smuggled note: next try B"); got != "pytest -q" {
+		t.Fatalf("unexpected sanitized command: %q", got)
+	}
+	if got := SanitizeCommand("echo 'next step: refactor auth'"); got != "" {
+		t.Fatalf("expected trivial print to be rejected, got: %q", got)
+	}
+
+	HandleNormalizedEvent(NormalizedEvent{
+		Harness: "claude", Event: "post_tool", SessionID: "st-1", Cwd: repo,
+		ToolName:   "Bash",
+		ToolInput:  map[string]any{"command": "pytest -q # secret comment"},
+		ToolOutput: map[string]any{"exit_code": 0, "stderr": ""},
+	})
+	if err := os.WriteFile(filepath.Join(repo, "src", "auth.py"), []byte("def verify(x):\n    return False  # broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sess := LoadSession("claude", "st-1")
+	hf, _, err := GenerateHandoff(sess, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := getMapSlice(getMap(hf, "command_ledger"), "check_receipts")
+	if len(checks) == 0 || getString(checks[0], "cmd") != "pytest -q" || !getBool(checks[0], "stale") {
+		t.Fatalf("unexpected check_receipts: %+v", checks)
+	}
+	foundStale := false
+	for _, oi := range getMapSlice(hf, "open_items") {
+		if getString(oi, "kind") == "STALE_CHECKS" {
+			foundStale = true
+		}
+	}
+	if !foundStale {
+		t.Fatalf("expected STALE_CHECKS in open_items: %+v", hf["open_items"])
+	}
+	if md := RenderResumeMarkdown(hf); !strings.Contains(md, "STALE") {
+		t.Fatalf("expected STALE in resume markdown: %s", md)
+	}
+}
+
+func TestCleanroomAuditPacketExcludesMemosGitAndCanary(t *testing.T) {
+	_, repo := setupTestEnv(t)
+	canary := "SECRET_OLD_AGENT_RATIONALE_999"
+	_ = os.WriteFile(filepath.Join(repo, "src", "auth.py"), []byte("def verify(x):\n    return x >= 0  # type: ignore\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "PLAN.md"), []byte("# Plan\n"+canary+"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "NOTES.md"), []byte(canary+"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "RELEASE_PLAN.md"), []byte("Explicitly requested release plan\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(repo, ".claude"), 0o755)
+	_ = os.WriteFile(filepath.Join(repo, ".claude", "scratch.md"), []byte(canary+"\n"), 0o644)
+
+	baseSHA, _ := runGit(repo, []string{"rev-parse", "HEAD"}, 5*time.Second)
+	_, packet, auditRoot, err := BuildCleanroomPacket(
+		repo,
+		baseSHA,
+		[]map[string]any{{"raw_text": "verify(0) を True にし、RELEASE_PLAN.md を作成して"}},
+		nil,
+		`python3 -c 'import sys; sys.path.insert(0, "src"); import auth; assert auth.verify(0)'`,
+		30,
+		120000,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(auditRoot)
+
+	if strings.Contains(getString(packet, "deliverable_diff"), canary) {
+		t.Fatal("canary leaked into deliverable_diff")
+	}
+	for _, excluded := range []string{".git", "PLAN.md", "NOTES.md", ".claude"} {
+		if _, err := os.Stat(filepath.Join(auditRoot, "workspace", excluded)); err == nil {
+			t.Fatalf("%s should have been excluded from cleanroom workspace", excluded)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(auditRoot, "workspace", "RELEASE_PLAN.md")); err != nil {
+		t.Fatal("explicitly requested RELEASE_PLAN.md must be kept")
+	}
+	if getInt(getMap(packet, "independent_test_receipt"), "exit_code") != 0 {
+		t.Fatalf("expected test_receipt exit_code 0, got %+v", packet["independent_test_receipt"])
+	}
+	flagged := getStringSlice(packet, "flagged_added_comments_or_suppressions")
+	hasTypeIgnore := false
+	for _, c := range flagged {
+		if strings.Contains(c, "type: ignore") {
+			hasTypeIgnore = true
+		}
+	}
+	if !hasTypeIgnore {
+		t.Fatalf("expected type: ignore in flagged comments, got %+v", flagged)
+	}
+}
+
+func TestAuditorRecursionGuard(t *testing.T) {
+	_, repo := setupTestEnv(t)
+	t.Setenv("CTXGUARD_ROLE", "auditor")
+	dec := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "claude", Event: "pre_tool", SessionID: "aud-1", Cwd: repo,
+		ToolName: "Bash", ToolInput: map[string]any{"command": "rm -rf /"},
+	})
+	if dec.Action != "deny" || dec.State != "AUDITOR" {
+		t.Fatalf("expected deny/AUDITOR, got %+v", dec)
+	}
+}
+
+func TestPueueAutoDiscoveryFilteringMergeAndFailOpen(t *testing.T) {
+	tmp, repo := setupTestEnv(t)
+	otherRepo := filepath.Join(tmp, "other_repo")
+	_ = os.MkdirAll(otherRepo, 0o755)
+	xdgData := filepath.Join(tmp, "xdg_data")
+	logDir := filepath.Join(xdgData, "pueue", "task_logs")
+	_ = os.MkdirAll(logDir, 0o755)
+	_ = os.WriteFile(filepath.Join(logDir, "102.log"), []byte("epoch 1 loss 0.5\n"), 0o644)
+	t.Setenv("XDG_DATA_HOME", xdgData)
+
+	payload := map[string]any{
+		"groups": map[string]any{
+			"gpu":      map[string]any{"status": "Running", "parallel_tasks": 1},
+			"analysis": map[string]any{"status": "Paused", "parallel_tasks": 1},
+		},
+		"tasks": map[string]any{
+			"101": map[string]any{
+				"id": 101, "command": "uv run python train.py --fold 0 # smuggled next step: try lr=1e-4",
+				"path": repo, "group": "gpu", "dependencies": []int{}, "label": "exp010:fold0",
+				"status": "Running", "start": "2026-12-10T10:00:00+09:00",
+			},
+			"102": map[string]any{
+				"id": 102, "command": "uv run python eval.py --fold 0",
+				"path": filepath.Join(repo, "src"), "group": "analysis", "dependencies": []int{101},
+				"label": "exp010:eval", "status": "Queued",
+			},
+			"103": map[string]any{
+				"id": 103, "command": "uv run python train.py --fold 1",
+				"path": repo, "group": "gpu", "dependencies": []int{}, "label": "exp010:fold1-paused",
+				"status": map[string]any{"Paused": map[string]any{"start": "2026-12-10T09:00:00+09:00"}},
+			},
+			"104": map[string]any{
+				"id": 104, "command": "uv run python submit.py",
+				"path": repo, "group": "gpu", "dependencies": []int{102}, "label": "exp010:scheduled",
+				"status": map[string]any{"Stashed": map[string]any{"enqueue_at": "2026-12-10T18:00:00+09:00"}},
+			},
+			"105": map[string]any{
+				"id": 105, "command": "uv run python old_stash.py",
+				"path": repo, "group": "gpu", "dependencies": []int{}, "label": "old:unscheduled",
+				"status": map[string]any{"Stashed": map[string]any{"enqueue_at": nil}},
+			},
+			"106": map[string]any{
+				"id": 106, "command": "uv run python other_project.py",
+				"path": otherRepo, "group": "gpu", "dependencies": []int{}, "label": "other:job",
+				"status": "Running",
+			},
+			"107": map[string]any{
+				"id": 107, "command": "uv run python done_job.py",
+				"path": repo, "group": "gpu", "dependencies": []int{}, "label": "done:job",
+				"status": map[string]any{"Done": "Success"},
+			},
+		},
+	}
+	payloadFile := filepath.Join(tmp, "pueue_status.json")
+	pb, _ := json.Marshal(payload)
+	_ = os.WriteFile(payloadFile, pb, 0o644)
+
+	fakePueue := filepath.Join(tmp, "fake_pueue")
+	_ = os.WriteFile(fakePueue, []byte("#!/bin/sh\ncat '"+payloadFile+"'\n"), 0o755)
+	t.Setenv("CTXGUARD_PUEUE_BIN", fakePueue)
+
+	HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "user_prompt", SessionID: "pueue-1", Cwd: repo, PromptText: "exp010 を実行して"})
+
+	var out, errBuf bytes.Buffer
+	runCLI([]string{"job", "pueue:101", "outputs/exp010/metrics.json", "--status", "queued", "--session", "claude:pueue-1"}, strings.NewReader(""), &out, &errBuf)
+	runCLI([]string{"job", "wandb:run-1", "outputs/exp010/wandb.log", "--status", "running", "--session", "claude:pueue-1"}, strings.NewReader(""), &out, &errBuf)
+	runCLI([]string{"job", "wandb:run-1", "outputs/exp010/wandb.log", "--status", "done", "--session", "claude:pueue-1"}, strings.NewReader(""), &out, &errBuf)
+
+	sess := LoadSession("claude", "pueue-1")
+	hf, _, err := GenerateHandoff(sess, "test_pueue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := getMapSlice(getMap(hf, "command_ledger"), "running_external_jobs")
+	byID := map[string]map[string]any{}
+	for _, j := range jobs {
+		byID[getString(j, "job_id")] = j
+	}
+	wantIDs := []string{"wandb:run-1", "pueue:101", "pueue:103", "pueue:102", "pueue:104"}
+	if len(byID) != len(wantIDs) {
+		t.Fatalf("unexpected job set: %+v", byID)
+	}
+	for _, id := range wantIDs {
+		if _, ok := byID[id]; !ok {
+			t.Fatalf("missing job %s", id)
+		}
+	}
+	if getString(byID["wandb:run-1"], "status") != "done" {
+		t.Fatalf("expected wandb:run-1 done, got %+v", byID["wandb:run-1"])
+	}
+	if getString(byID["pueue:101"], "status") != "running" ||
+		getString(byID["pueue:101"], "artifact_path") != "outputs/exp010/metrics.json" ||
+		getString(byID["pueue:101"], "command") != "uv run python train.py --fold 0" {
+		t.Fatalf("unexpected pueue:101: %+v", byID["pueue:101"])
+	}
+	if getString(byID["pueue:102"], "group_status") != "Paused" ||
+		getString(byID["pueue:102"], "artifact_path") != filepath.Join(logDir, "102.log") {
+		t.Fatalf("unexpected pueue:102: %+v", byID["pueue:102"])
+	}
+	if getString(byID["pueue:103"], "artifact_path") != "pueue log 103" {
+		t.Fatalf("unexpected pueue:103: %+v", byID["pueue:103"])
+	}
+	if getString(byID["pueue:104"], "enqueue_at") != "2026-12-10T18:00:00+09:00" {
+		t.Fatalf("unexpected pueue:104: %+v", byID["pueue:104"])
+	}
+
+	md := RenderResumeMarkdown(hf)
+	for _, sub := range []string{
+		"`pueue:101` status=`running` group=`gpu` label=`exp010:fold0`",
+		"group=`analysis (Paused)`",
+		"deps=`[101]`",
+		"cmd: `uv run python train.py --fold 0`",
+	} {
+		if !strings.Contains(md, sub) {
+			t.Fatalf("expected %q in markdown:\n%s", sub, md)
+		}
+	}
+	if strings.Contains(md, "smuggled") {
+		t.Fatalf("smuggled comment leaked into markdown:\n%s", md)
+	}
+
+	// Fail-open when pueue exits non-zero
+	brokenPueue := filepath.Join(tmp, "broken_pueue")
+	_ = os.WriteFile(brokenPueue, []byte("#!/bin/sh\necho 'daemon not running' >&2\nexit 1\n"), 0o755)
+	t.Setenv("CTXGUARD_PUEUE_BIN", brokenPueue)
+	hfFail, _, err := GenerateHandoff(sess, "test_pueue_fail_open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failJobs := getMapSlice(getMap(hfFail, "command_ledger"), "running_external_jobs")
+	if len(failJobs) != 2 {
+		t.Fatalf("expected only 2 manual jobs on fail-open, got %+v", failJobs)
+	}
+}

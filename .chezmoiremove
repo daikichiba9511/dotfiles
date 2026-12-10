@@ -57,3 +57,6 @@
 .agents/skills/nnc-mode/playbooks/implement.md
 .agents/skills/nnc-mode/playbooks/write.md
 .agents/skills/nnc-mode/principles/writing.md
+
+# Retired Python implementation of ctxguard (replaced by Go binary built at chezmoi apply).
+.local/lib/ctxguard
