@@ -9,7 +9,7 @@
   code-font: "HackGen35 Console NF",
   text-size: 17pt,
 )
-#show: apply-palette
+#show: apply-palette.with(deck: [TODO: トピック名])
 #set text(lang: "ja")
 #set par(leading: 0.66em)
 #set list(spacing: 0.38em)
@@ -31,6 +31,20 @@
   source: [TODO: 問いと定義の一次情報。 #source-mark("S-001")],
   quiet: true,
 )
+
+#lesson([この資料の流れ], [
+  #claim[TODO: 資料全体の進み方を 1 文で書く。]
+  #v(1fr)
+  #agenda(
+    (
+      ([TODO: 節 1 の名前], [TODO: 節 1 で答える問い]),
+      ([TODO: 節 2 の名前], [TODO: 節 2 で答える問い]),
+      ([TODO: 節 3 の名前], [TODO: 節 3 で答える問い]),
+    ),
+    extra: ([まとめ、調査範囲と限界], [付録と出典一覧]),
+  )
+  #v(1fr)
+])
 
 #explainer(
   [まず使う単純な理解モデル],

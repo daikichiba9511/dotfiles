@@ -1,7 +1,8 @@
 #import "@preview/polylux:0.4.0": slide, toolbox
 #import "@preview/cetz:0.3.4"
 
-// ネイビー (navy、blue) は構造 (表題の帯、表紙、主張の線)、薄い青は面 (図の箱、補足)、オレンジは意味の強調 (注目する段階、選んだ値) に使う。
+// ネイビー (navy、blue) は構造 (表紙、節の扉、見出し)、オレンジは意味の強調 (注目する段階、選んだ値) に使う。
+// 面の塗りは、強調する所 (pale-orange) と節の扉に限る。ほかの箱は白地に細い線で描き、塗りの面を増やさない。
 #let navy = rgb("#14284a")
 #let blue = rgb("#2d5689")
 #let ink = rgb("#18212e")
@@ -16,82 +17,84 @@
 #let orange-on-pale = rgb("#a8520e")
 #let orange-on-navy = rgb("#f4a259")
 
-// metropolis-polylux の帯は本文の文字色で塗られるため、帯の色を本文と分けるには帯を作り直す。
-// 帯の下端のオレンジの線は、この資料の見た目の目印として全ページに出す。
-#let title-header = toolbox.next-heading(h => {
-  show: toolbox.full-width-block.with(fill: navy, inset: 1em, stroke: (bottom: 2.5pt + orange))
-  set align(horizon)
-  set text(fill: white, size: 1.2em)
-  strong(h)
+// いまの節の番号と名前。section-slide と set-section が更新し、各ページの見出しの上に出す。
+#let section-state = state("lesson-section", none)
+#let set-section(label) = section-state.update(label)
+
+// 見出しは「節の名前」と「スライドの表題」を小さく 1 行に置く。主張 (claim) を本文のいちばん大きな文字にし、見出しと主張が張り合わないようにする。
+#let title-header = toolbox.next-heading(heading-body => context {
+  let section = section-state.get()
+  set align(bottom)
+  block(width: 100%, inset: (bottom: 7pt), stroke: (bottom: 0.6pt + rule-blue))[
+    #box(width: 14pt, height: 3pt, fill: orange, baseline: -4pt)
+    #h(8pt)
+    #if section != none {
+      text(size: 11pt, weight: "bold", fill: orange-on-pale)[#section]
+      h(10pt)
+    }
+    #text(size: 13pt, weight: "bold", fill: navy)[#heading-body]
+  ]
 })
 
-#let apply-palette(body) = {
-  // metropolis-polylux は下の余白が 1em で、フッターが本文の最下行と重なるため、下の余白を広げる。
-  set page(header: title-header, fill: paper, margin: (top: 3em, bottom: 2.4em, rest: 1em))
+// deck は各ページの左下に出す資料名で、none なら出さない。
+// metropolis-polylux の setup は strong の太さを 100 しか上げず、BIZ UDPGothic では太字にならないため、700 に戻す。
+#let apply-palette(body, deck: none) = {
+  set page(
+    header: title-header,
+    footer: context {
+      set text(size: 9pt, fill: muted)
+      if deck != none { deck }
+      h(1fr)
+      [#counter(page).get().first() / #counter(page).final().first()]
+    },
+    fill: paper,
+    margin: (top: 3.4em, bottom: 2.6em, x: 2.2em),
+    header-ascent: 30%,
+    footer-descent: 40%,
+  )
   set text(fill: ink)
+  set strong(delta: 300)
   show emph: it => text(fill: orange, it.body)
   body
 }
 
 #let title-slide(title, question, meta) = slide[
-  #set page(header: none, footer: none, margin: 3em, fill: navy)
+  #set page(header: none, footer: none, margin: (x: 3.2em, y: 2.6em), fill: navy)
   #set text(fill: white)
   #set align(left + horizon)
-  #text(size: 10pt, weight: "bold", fill: orange-on-navy)[理解用スライド]
-  #v(0.55em)
-  #text(size: 28pt, weight: "bold")[#title]
-  #v(0.45em)
-  #text(size: 18pt)[#question]
-  #v(0.8em)
-  #line(length: 72%, stroke: 2pt + orange-on-navy)
-  #v(0.7em)
-  #text(size: 10pt, fill: pale-blue)[#meta]
+  #box(width: 36pt, height: 4pt, fill: orange-on-navy)
+  #v(1.1em)
+  #text(size: 34pt, weight: "bold")[#title]
+  #v(0.5em)
+  #text(size: 17pt, fill: pale-blue)[#question]
+  #place(bottom + left, text(size: 10pt, fill: faint)[#meta])
 ]
 
-// 出典は本文から離し、スライドの下端に帯として置く。どのスライドでも同じ位置にあるので、読者は探さずに済む。
-#let source-strip(body) = block(
-  width: 100%,
-  inset: (x: 0pt, top: 5pt),
-  stroke: (top: 0.5pt + rule-blue),
-  [
-    #text(size: 8.5pt, weight: "bold", fill: blue)[出典]
-    #h(0.6em)
-    #text(size: 8.5pt, fill: muted)[#body]
-  ],
-)
+// 出典は本文から離し、スライドの下端に置く。どのスライドでも同じ位置にあるので、読者は探さずに済む。
+#let source-strip(body) = block(width: 100%, inset: (top: 6pt))[
+  #text(size: 8.5pt, weight: "bold", fill: blue)[出典]
+  #h(0.6em)
+  #text(size: 8.5pt, fill: muted)[#body]
+]
 
+// 本文の上端に主張と説明を置き、図はその下の残りの高さの中央に置く。図が上に寄って下に空白が残るのを避ける。
 #let lesson(title, body, quiet: false, source: none) = slide({
   set align(top)
   heading(level: 1, title)
-  if quiet {
-    v(0.36fr)
-    body
-    v(0.64fr)
-  } else {
-    v(0.2fr)
-    body
-    v(0.8fr)
-  }
+  v(if quiet { 0.4fr } else { 0.9em })
+  body
+  v(if quiet { 0.6fr } else { 1fr })
   if source != none {
     source-strip(source)
   }
 })
 
-#let claim(body, quiet: false) = if quiet {
-  block(width: 90%)[
-    #text(size: 18pt, weight: "bold", fill: navy)[#body]
-  ]
-} else {
-  grid(
-    columns: (3pt, 1fr),
-    gutter: 10pt,
-    rect(width: 3pt, height: 28pt, radius: 1.5pt, fill: blue),
-    text(size: 19pt, weight: "bold", fill: navy)[#body],
-  )
-}
+#let claim(body, quiet: false) = block(width: if quiet { 90% } else { 100% })[
+  #text(size: if quiet { 21pt } else { 22pt }, weight: "bold", fill: navy)[#body]
+]
 
 #let prose(body, quiet: false, width: 100%) = block(width: width)[
-  #set text(size: if quiet { 16pt } else { 15.3pt })
+  #set text(size: if quiet { 16pt } else { 15pt }, fill: if quiet { ink } else { rgb("#2c3644") })
   #set par(
     leading: if quiet { 0.86em } else { 0.76em },
     spacing: if quiet { 1.15em } else { 0.72em },
@@ -99,17 +102,11 @@
   #body
 ]
 
-#let supplement(body) = block(
-  width: 100%,
-  inset: (x: 9pt, y: 5pt),
-  radius: 3pt,
-  fill: pale-blue,
-  [
-    #text(size: 9.5pt, weight: "bold", fill: blue)[補足]
-    #h(0.7em)
-    #text(size: 10.5pt, fill: ink)[#body]
-  ],
-)
+#let supplement(body) = block(width: 100%, inset: (left: 10pt, y: 2pt), stroke: (left: 2pt + rule-blue))[
+  #text(size: 9.5pt, weight: "bold", fill: blue)[補足]
+  #h(0.7em)
+  #text(size: 11pt, fill: muted)[#body]
+]
 
 #let source-mark(id) = text(size: 8.5pt, fill: muted)[[#id]]
 
@@ -142,7 +139,7 @@
     v(0.6em)
   }
   #claim(point, quiet: quiet)
-  #v(if quiet { 0.85em } else { 0.5em })
+  #v(if quiet { 0.85em } else { 0.45em })
   #if explanation != [] {
     prose(
       explanation,
@@ -151,8 +148,13 @@
     )
   }
   #if representation != none {
-    v(if quiet { 0.5em } else { 0.65em })
-    representation
+    v(1fr)
+    // 図は中央に置くが、表やまとめの中身まで中央揃えにしないよう、内側で左揃えに戻す。
+    align(center, block({
+      set align(left)
+      representation
+    }))
+    v(1fr)
   }
   #if note != none {
     v(0.55em)
@@ -165,8 +167,8 @@
   width: 100%,
   inset: (x: 10pt, y: 8pt),
   radius: 3pt,
-  fill: if active { pale-orange } else { pale-blue },
-  stroke: (bottom: 1.5pt + (if active { orange } else { rule-blue })),
+  fill: if active { pale-orange } else { white },
+  stroke: if active { 1pt + orange } else { 0.6pt + rule-blue },
   [
     #text(size: 11.5pt, weight: "bold", fill: if active { orange-on-pale } else { navy })[#title]
     #v(3pt)
@@ -198,8 +200,8 @@
       width: 100%,
       inset: (x: 8pt, y: 6pt),
       radius: 3pt,
-      fill: if on { pale-orange } else { pale-blue },
-      stroke: (bottom: 1.5pt + (if on { orange } else { rule-blue })),
+      fill: if on { pale-orange } else { white },
+      stroke: if on { 1pt + orange } else { 0.6pt + rule-blue },
       text(
         size: 12pt,
         weight: "bold",
@@ -215,20 +217,23 @@
 // figure には、全体図のうちこの節が扱う部分だけを強調したもの (focus) を渡す。
 #let section-slide(number, name, question, figure: none) = slide[
   #set page(header: none, footer: none, margin: 0pt, fill: paper)
+  #set-section([#number #name])
   #grid(
     columns: (28%, 1fr),
     rows: 100%,
     block(width: 100%, height: 100%, fill: navy, inset: (x: 1.6em, y: 2em))[
       #set align(left + horizon)
-      #text(size: 64pt, weight: "bold", fill: orange-on-navy)[#number]
-      #v(0.2em)
+      #text(size: 11pt, weight: "bold", fill: faint)[SECTION]
+      #v(-0.6em)
+      #text(size: 60pt, weight: "bold", fill: orange-on-navy)[#number]
+      #v(-0.2em)
       #text(size: 20pt, weight: "bold", fill: white)[#name]
     ],
     block(width: 100%, height: 100%, inset: (x: 2.2em, y: 2.4em))[
       #set align(left + horizon)
-      #text(size: 10pt, weight: "bold", fill: blue)[この節の問い]
-      #v(0.4em)
-      #text(size: 24pt, weight: "bold", fill: navy)[#question]
+      #text(size: 11pt, weight: "bold", fill: orange-on-pale)[この節の問い]
+      #v(0.3em)
+      #text(size: 26pt, weight: "bold", fill: navy)[#question]
       #if figure != none {
         v(1.6em)
         figure
@@ -242,28 +247,51 @@
   #set page(header: none, footer: none, margin: (x: 4em, y: 3em), fill: paper)
   #set align(left + horizon)
   #if kicker != none {
-    text(size: 11pt, weight: "bold", fill: orange-on-pale)[#kicker]
-    v(0.5em)
+    box(width: 28pt, height: 3pt, fill: orange, baseline: -4pt)
+    h(8pt)
+    text(size: 12pt, weight: "bold", fill: orange-on-pale)[#kicker]
+    v(0.9em)
   }
-  #block(stroke: (left: 4pt + navy), inset: (left: 1em, y: 0.3em))[
-    #text(size: 30pt, weight: "bold", fill: navy)[#body]
-  ]
+  #text(size: 32pt, weight: "bold", fill: navy)[#body]
   #if note != none {
     v(1em)
     text(size: 15pt, fill: muted)[#note]
   }
 ]
 
+// 目次。items は (節の名前, その節で答える問い) の組の配列で、資料の最初の方に 1 回だけ置く。
+// extra には、まとめや付録のように問いを持たない項目の名前を渡す。番号を付けず、控えめに並べる。
+#let agenda(items, extra: ()) = {
+  let rows = ()
+  for (i, (name, question)) in items.enumerate() {
+    rows += (
+      text(size: 24pt, weight: "bold", fill: orange)[#(i + 1)],
+      text(size: 17pt, weight: "bold", fill: navy)[#name],
+      text(size: 14.5pt, fill: muted)[#question],
+    )
+  }
+  for name in extra {
+    rows += ([], text(size: 13pt, weight: "bold", fill: faint)[#name], [])
+  }
+  grid(
+    columns: (52pt, auto, 1fr),
+    align: (right + horizon, left + horizon, left + horizon),
+    stroke: (x, y) => if y < items.len() { (bottom: 0.5pt + rule-blue) },
+    inset: (x, y) => (y: 10pt, left: if x == 0 { 0pt } else { 16pt }),
+    ..rows,
+  )
+}
+
 // よくある誤解を名指しして、正しい理解に置き換える。誤解は消して見せ、残すのは正しい方だけにする。
 #let myth-fact(myth, fact, myth-label: [よくある理解], fact-label: [実際の挙動]) = grid(
   columns: (1fr, 1fr),
   gutter: 14pt,
-  block(width: 100%, height: 100%, inset: 12pt, radius: 4pt, stroke: 0.8pt + rule-blue)[
+  block(width: 100%, height: 100%, inset: 12pt, radius: 4pt, stroke: 0.6pt + rule-blue)[
     #text(size: 10.5pt, weight: "bold", fill: muted)[#myth-label]
     #v(4pt)
     #text(size: 15pt, fill: muted)[#strike(stroke: 1.2pt + muted)[#myth]]
   ],
-  block(width: 100%, height: 100%, inset: 12pt, radius: 4pt, fill: pale-orange, stroke: (left: 3pt + orange))[
+  block(width: 100%, height: 100%, inset: 12pt, radius: 4pt, fill: pale-orange, stroke: 1pt + orange)[
     #text(size: 10.5pt, weight: "bold", fill: orange-on-pale)[#fact-label]
     #v(4pt)
     #text(size: 15pt, weight: "bold", fill: ink)[#fact]
@@ -275,9 +303,9 @@
 #let tone(state) = if state == "focus" {
   (fill: pale-orange, stroke: 1pt + orange, text: ink, label: orange-on-pale)
 } else if state == "fade" {
-  (fill: white, stroke: 0.5pt + rule-blue, text: faint, label: faint)
+  (fill: paper, stroke: 0.5pt + rule-blue, text: faint, label: faint)
 } else {
-  (fill: pale-blue, stroke: 0.6pt + rule-blue, text: ink, label: blue)
+  (fill: white, stroke: 0.8pt + rgb("#9fb1c8"), text: ink, label: blue)
 }
 
 // 表。hot に (列, 行) の組を渡すと、そのセルを答えとして強調する。行 0 は見出しの行である。
@@ -287,11 +315,11 @@
     columns: columns,
     inset: (x: 8pt, y: 6pt),
     stroke: (x, y) => if y == 0 { (bottom: 1pt + navy) } else { (bottom: 0.5pt + rule-blue) },
-    fill: (x, y) => if y == 0 { pale-blue } else if (x, y) in hot { pale-orange } else { none },
+    fill: (x, y) => if (x, y) in hot { pale-orange } else { none },
     ..cells,
   )
 }
-#let th(body) = text(weight: "bold", fill: navy)[#body]
+#let th(body) = text(size: 0.88em, weight: "bold", fill: muted)[#body]
 
 // 規則を上から順に照らし合わせる過程を、1 枚の表で見せる。
 // 各行は (status, セル...) で、status は "miss" (合わない)、"hit" (ここで決まる)、"skip" (評価されない) のどれか。
@@ -314,7 +342,7 @@
     columns: columns + (auto,),
     inset: (x: 8pt, y: 7pt),
     stroke: (x, y) => if y == 0 { (bottom: 1pt + navy) } else { (bottom: 0.5pt + rule-blue) },
-    fill: (x, y) => if y == 0 { pale-blue } else if y in hit-rows { pale-orange } else { none },
+    fill: (x, y) => if y in hit-rows { pale-orange } else { none },
     ..cells,
   )
 }
