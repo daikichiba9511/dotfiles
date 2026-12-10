@@ -211,6 +211,7 @@ Codex CLI・Claude Code・Antigravity (`agy`) すべてに共通フックを接�
 | `ctxguard job <job_id> <artifact_path> [--status running]` | 任意の外部ジョブを手動登録・更新（`pueue` ジョブはハンドオフ時に自動収録） |
 | `ctxguard allow-history [--ttl-minutes 20]` | 人間専用の一時的な過去履歴読取許可 |
 
+※ エージェントのチャット内からは補完付きスキル `/ctxguard-resume`・`/ctxguard-check`・`/ctxguard-handoff`・`/ctxguard-status`（Codex では `$ctxguard-*`）でも起動できる（`extend`・`allow-history` は人間専用のためターミナルから直接実行する）。
 ※ Codex CLI で初めてフックを有効化／更新した後は、Codex 内で `/hooks` を実行して Trust を付与する。
 
 ## Structure
