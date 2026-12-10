@@ -45,7 +45,7 @@ macOS では `brew install --cask font-biz-udpgothic font-hackgen-nerd` で入�
 
 色は `theme.typ` の三系統で組む。
 
-- 群青 (`navy`、`blue`) は、表題の帯、表紙、主張の線、見出しのような構造に使う。
+- ネイビー (`navy`、`blue`) は、表題の帯、表紙、主張の線、見出しのような構造に使う。
 - 薄い青 (`pale-blue`) は、図の箱や補足の面に使う。
 - オレンジ (`orange`) は意味の強調に使う。選んだ値、ボトルネック、変えた変数、失敗の経路、判断に限り、1 枚の図で一か所にとどめる。`stage(active: true)` と `_強調_` がオレンジになる。
 

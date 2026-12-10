@@ -1,15 +1,15 @@
 #import "@preview/polylux:0.4.0": slide, toolbox
 #import "@preview/cetz:0.3.4"
 
-// 群青 (navy、blue) は構造 (表題の帯、表紙、主張の線)、薄い青は面 (図の箱、補足)、オレンジは意味の強調 (注目する段階、選んだ値) に使う。
-#let navy = rgb("#1c2a5e")
-#let blue = rgb("#3b55a6")
-#let ink = rgb("#1b2233")
-#let muted = rgb("#596179")
-#let faint = rgb("#a9afc2")
-#let paper = rgb("#fbfbfd")
-#let pale-blue = rgb("#eceffa")
-#let rule-blue = rgb("#c3cbe6")
+// ネイビー (navy、blue) は構造 (表題の帯、表紙、主張の線)、薄い青は面 (図の箱、補足)、オレンジは意味の強調 (注目する段階、選んだ値) に使う。
+#let navy = rgb("#14284a")
+#let blue = rgb("#2d5689")
+#let ink = rgb("#18212e")
+#let muted = rgb("#57636f")
+#let faint = rgb("#a8b1bd")
+#let paper = rgb("#fbfcfd")
+#let pale-blue = rgb("#e9eff6")
+#let rule-blue = rgb("#c2cfdf")
 #let orange = rgb("#e07a1f")
 #let pale-orange = rgb("#fdeedd")
 // 小さな文字は背景とのコントラスト比 4.5 以上にするため、文字用のオレンジを背景ごとに分ける。
@@ -211,7 +211,7 @@
   grid(columns: columns, gutter: 4pt, ..cells)
 }
 
-// 節の扉。左の群青の帯に番号と節の名前、右にその節で答える問いを 1 文で置く。
+// 節の扉。左のネイビーの帯に番号と節の名前、右にその節で答える問いを 1 文で置く。
 // figure には、全体図のうちこの節が扱う部分だけを強調したもの (focus) を渡す。
 #let section-slide(number, name, question, figure: none) = slide[
   #set page(header: none, footer: none, margin: 0pt, fill: paper)
