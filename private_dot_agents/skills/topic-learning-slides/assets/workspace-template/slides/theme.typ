@@ -2,9 +2,9 @@
 #import "@preview/cetz:0.3.4"
 
 // ネイビー (navy、blue) は構造 (表紙、節の扉、見出し)、オレンジは意味の強調 (注目する段階、選んだ値) に使う。
-// 面の塗りは、強調する所 (pale-orange) と節の扉に限る。ほかの箱は白地に細い線で描き、塗りの面を増やさない。
-#let navy = rgb("#14284a")
-#let blue = rgb("#2d5689")
+// 面の塗りは、強調する所 (pale-orange) に限る。表紙と節の扉も白地にする。ほかの箱は白地に細い線で描き、塗りの面を増やさない。
+#let navy = rgb("#1b4a8c")
+#let blue = rgb("#2f6db5")
 #let ink = rgb("#18212e")
 #let muted = rgb("#57636f")
 #let faint = rgb("#a8b1bd")
@@ -59,15 +59,14 @@
 }
 
 #let title-slide(title, question, meta) = slide[
-  #set page(header: none, footer: none, margin: (x: 3.2em, y: 2.6em), fill: navy)
-  #set text(fill: white)
+  #set page(header: none, footer: none, margin: (x: 3.2em, y: 2.6em), fill: paper)
   #set align(left + horizon)
-  #box(width: 36pt, height: 4pt, fill: orange-on-navy)
+  #box(width: 36pt, height: 4pt, fill: orange)
   #v(1.1em)
-  #text(size: 34pt, weight: "bold")[#title]
+  #text(size: 32pt, weight: "bold", fill: navy)[#title]
   #v(0.5em)
-  #text(size: 17pt, fill: pale-blue)[#question]
-  #place(bottom + left, text(size: 10pt, fill: faint)[#meta])
+  #text(size: 16pt, fill: muted)[#question]
+  #place(bottom + left, text(size: 10pt, fill: muted)[#meta])
 ]
 
 // 出典は本文から離し、スライドの下端に置く。どのスライドでも同じ位置にあるので、読者は探さずに済む。
@@ -213,7 +212,8 @@
   grid(columns: columns, gutter: 4pt, ..cells)
 }
 
-// 節の扉。左のネイビーの帯に番号と節の名前、右にその節で答える問いを 1 文で置く。
+// 節の扉。白地の左側に番号と節の名前を置き、細い縦線で区切って、右にその節で答える問いを 1 文で置く。
+// 表紙と扉を青の面で塗ると、資料全体で青の面積が多くなり重く見えるため、白地にしている。
 // figure には、全体図のうちこの節が扱う部分だけを強調したもの (focus) を渡す。
 #let section-slide(number, name, question, figure: none) = slide[
   #set page(header: none, footer: none, margin: 0pt, fill: paper)
@@ -221,13 +221,13 @@
   #grid(
     columns: (28%, 1fr),
     rows: 100%,
-    block(width: 100%, height: 100%, fill: navy, inset: (x: 1.6em, y: 2em))[
+    block(width: 100%, height: 100%, stroke: (right: 1pt + rule-blue), inset: (x: 1.6em, y: 2em))[
       #set align(left + horizon)
-      #text(size: 11pt, weight: "bold", fill: faint)[SECTION]
+      #text(size: 11pt, weight: "bold", fill: muted)[SECTION]
       #v(-0.6em)
-      #text(size: 60pt, weight: "bold", fill: orange-on-navy)[#number]
+      #text(size: 60pt, weight: "bold", fill: blue)[#number]
       #v(-0.2em)
-      #text(size: 20pt, weight: "bold", fill: white)[#name]
+      #text(size: 20pt, weight: "bold", fill: navy)[#name]
     ],
     block(width: 100%, height: 100%, inset: (x: 2.2em, y: 2.4em))[
       #set align(left + horizon)
