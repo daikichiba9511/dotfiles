@@ -72,3 +72,113 @@ rex.bind("ctrl+8", "pane.send_key", { key = "backspace" })
 
 -- ~/.config/wezterm/keybinds.lua:92; wins over iTerm2 by source priority.
 rex.bind("ctrl+-", "client.font.decrease")
+
+-- Floating window helpers: toggle (create / hide / restore) and kill by label.
+local function decode_file_url(url)
+  local path = url:match("^file://[^/]*(/.*)$")
+  if not path then
+    return url
+  end
+  return (path:gsub("%%(%x%x)", function(hex)
+    return string.char(tonumber(hex, 16))
+  end))
+end
+
+local function current_block_cwd(ctx)
+  if not ctx.block_id then
+    return nil
+  end
+  local res = rex.block.call("com.superlogical.terminal", "pwd", {})
+  if res and res.pwd and res.pwd ~= "" then
+    return decode_file_url(res.pwd)
+  end
+  return nil
+end
+
+local function find_floating_layer(label)
+  local view, err = rex.session.view{}
+  if err ~= nil then
+    error(err, 0)
+  end
+  for _, win in ipairs(view.windows or {}) do
+    if win.window_id == view.active_window_id then
+      for _, layer in ipairs(win.layers or {}) do
+        if layer.kind == "floating" then
+          for _, b in ipairs(layer.blocks or {}) do
+            if b.label == label then
+              return layer
+            end
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+rex.action{
+  name  = "float_toggle",
+  title = "Toggle Floating Window",
+  args  = { label = "string", command = "array?", bounds = "array?" },
+  run   = function(ctx, args)
+    local layer = find_floating_layer(args.label)
+    if layer then
+      local state = (layer.state == "minimized") and "normal" or "minimized"
+      local params = { layer_id = layer.layer_id, state = state }
+      if state == "normal" then
+        params.focus = true
+      end
+      local _, err = rex.session.set_layer_state(params)
+      if err ~= nil then
+        error(err, 0)
+      end
+      return
+    end
+
+    local opts = {}
+    local cwd = current_block_cwd(ctx)
+    if cwd then
+      opts.cwd = cwd
+    end
+    if args.command then
+      opts.command = args.command
+      opts.interactive = true
+    end
+
+    local _, err = rex.session.new_layer{
+      bounds = args.bounds or { 0.1, 0.1, 0.8, 0.8 },
+      focus  = true,
+      layout = {
+        block = {
+          flavor  = "com.superlogical.terminal.shell",
+          label   = args.label,
+          options = opts,
+        },
+      },
+    }
+    if err ~= nil then
+      error(err, 0)
+    end
+  end,
+}
+
+rex.action{
+  name  = "float_kill",
+  title = "Kill Floating Window",
+  args  = { label = "string" },
+  run   = function(ctx, args)
+    local layer = find_floating_layer(args.label)
+    if not layer then
+      return
+    end
+    local _, err = rex.session.close_layer{ layer_id = layer.layer_id }
+    if err ~= nil then
+      error(err, 0)
+    end
+  end,
+}
+
+rex.bind("ctrl+b>f", "float_toggle", { label = "float-shell" })
+rex.bind("ctrl+b>shift+f", "float_kill", { label = "float-shell" })
+rex.bind("ctrl+b>v", "float_toggle", { label = "float-nvim", command = { "nvim" } })
+rex.bind("ctrl+b>shift+v", "float_kill", { label = "float-nvim" })
