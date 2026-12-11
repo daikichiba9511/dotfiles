@@ -151,14 +151,14 @@ return {
         desc = "Git Stash",
       },
       {
-        "<leader>gd",
+        "<leader>gc",
         function()
           Snacks.picker.git_diff()
         end,
         desc = "Git Diff (Hunks)",
       },
       {
-        "<leader>gf",
+        "<leader>gF",
         function()
           Snacks.picker.git_log_file()
         end,
