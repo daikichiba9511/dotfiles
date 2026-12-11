@@ -1,0 +1,83 @@
+[meta]
+topic = "TODO"
+core_question = "TODO"
+reader = "TODO"
+proficiency = "初心者" # 初心者 | 玄人 | 混在
+goal = "キャッチアップ" # キャッチアップ | 実務判断
+running_example = "TODO"
+scope_in = "TODO"
+scope_out = "TODO"
+as_of = "YYYY-MM-DD"
+
+# 複数論点を跨ぐ用語や数式記号がある場合だけ記述する (不要なら空のまま削除可)。
+# [[terms]]
+# term = "用語名"
+# symbol = "x"
+# meaning = "初出での定義"
+
+[[issues]]
+id = "I-01"
+title = "TODO"
+question = "TODO"
+outcome = "TODO: この論点を理解したあとに予測・判断できること"
+
+# 論点が 2 個以上なら関係 (前提 | 代替 | 組み合わせ | トレードオフ | 精緻化 | 反例 | 根拠 | 順序) を記述する。
+# [[relations]]
+# from = "I-01"
+# kind = "前提"
+# to = "I-02"
+
+[[pages]]
+id = "P-01"
+role = "title"
+issues = []
+title = "表紙"
+
+[[pages]]
+id = "P-02"
+role = "overview"
+issues = []
+title = "この資料の問い"
+
+[[pages]]
+id = "P-03"
+role = "overview"
+issues = []
+title = "全体像と通し具体例"
+
+[[pages]]
+id = "P-04"
+role = "section"
+issues = ["I-01"]
+title = "TODO: 論点 1 の扉"
+
+[[pages]]
+id = "P-05"
+role = "explain"
+issues = ["I-01"]
+title = "TODO: 論点 1 の仕組み"
+
+[[pages]]
+id = "P-06"
+role = "question"
+issues = ["I-01"]
+title = "TODO: 条件を変えたときの確認"
+
+[[pages]]
+id = "P-07"
+role = "answer"
+issues = ["I-01"]
+for_page = "P-06"
+title = "TODO: 条件変更の帰結と判断根拠"
+
+[[pages]]
+id = "P-08"
+role = "summary"
+issues = []
+title = "この資料で分かったことと限界"
+
+[[pages]]
+id = "P-09"
+role = "sources"
+issues = []
+title = "出典一覧"

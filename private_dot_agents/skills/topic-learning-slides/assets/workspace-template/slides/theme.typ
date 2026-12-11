@@ -1,27 +1,70 @@
 #import "@preview/polylux:0.4.0": slide, toolbox
+#import "@preview/metropolis-polylux:0.1.0" as metropolis
 #import "@preview/cetz:0.3.4"
 
 // ネイビー (navy、blue) は構造 (表紙、節の扉、見出し)、オレンジは意味の強調 (注目する段階、選んだ値) に使う。
-// 面の塗りは、強調する所 (pale-orange) に限る。表紙と節の扉も白地にする。ほかの箱は白地に細い線で描き、塗りの面を増やさない。
+// 面の塗りは強調する所 (pale-orange) に限る。表紙と節の扉も白地にし、ほかの箱は白地に細い線で描く。
 #let navy = rgb("#1b4a8c")
 #let blue = rgb("#2f6db5")
 #let ink = rgb("#18212e")
+#let body-ink = rgb("#2c3644")
 #let muted = rgb("#57636f")
 #let faint = rgb("#a8b1bd")
 #let paper = rgb("#fbfcfd")
 #let pale-blue = rgb("#e9eff6")
 #let rule-blue = rgb("#c2cfdf")
+#let border-blue = rgb("#9fb1c8")
 #let orange = rgb("#e07a1f")
 #let pale-orange = rgb("#fdeedd")
-// 小さな文字は背景とのコントラスト比 4.5 以上にするため、文字用のオレンジを背景ごとに分ける。
+// 薄い面の上の小さなオレンジ文字はコントラスト比 4.5 以上を保つため濃い色を使う。
 #let orange-on-pale = rgb("#a8520e")
-#let orange-on-navy = rgb("#f4a259")
 
-// いまの節の番号と名前。section-slide と set-section が更新し、各ページの見出しの上に出す。
+// 現在の節名と、setup-deck が読み込んだ設計・出典・主張データ。
 #let section-state = state("lesson-section", none)
+#let deck-data = state("deck-data", (plan: none, sources: (), claims: ()))
 #let set-section(label) = section-state.update(label)
 
-// 見出しは「節の名前」と「スライドの表題」を小さく 1 行に置く。主張 (claim) を本文のいちばん大きな文字にし、見出しと主張が張り合わないようにする。
+// 図や枠の見せ方。全体図を節ごとに再掲して扱う部分だけを強調するときにも使う。
+#let tone(state) = if state == "focus" {
+  (fill: pale-orange, stroke: 1pt + orange, text: ink, label: orange-on-pale)
+} else if state == "fade" {
+  (fill: paper, stroke: 0.5pt + rule-blue, text: faint, label: faint)
+} else {
+  (fill: white, stroke: 0.8pt + border-blue, text: ink, label: blue)
+}
+
+#let _split-ids(value) = value.split(";").map(s => s.trim()).filter(s => s != "")
+
+#let _source-ids-for-claims(data, claim-ids) = {
+  let by-id = (:)
+  for row in data.claims {
+    by-id.insert(row.at("claim_id", default: ""), row)
+  }
+  let out = ()
+  for cid in claim-ids {
+    if cid in by-id {
+      for sid in _split-ids(by-id.at(cid).at("source_ids", default: "")) {
+        if sid not in out { out.push(sid) }
+      }
+    }
+  }
+  out
+}
+
+#let _emit-slide-meta(ev, id, role: none, claims: (), for-id: none) = {
+  if id != none {
+    context [#metadata((
+      ev: ev,
+      id: id,
+      role: role,
+      claims: claims,
+      for_id: for-id,
+      page: here().page(),
+    )) <deck-slide>]
+  }
+}
+
+// 見出しは「節の名前」と「スライドの表題」を小さく 1 行に置く。主張 (claim) を本文で最も大きな文字にする。
 #let title-header = toolbox.next-heading(heading-body => context {
   let section = section-state.get()
   set align(bottom)
@@ -36,14 +79,36 @@
   ]
 })
 
-// deck は各ページの左下に出す資料名で、none なら出さない。
-// metropolis-polylux の setup は strong の太さを 100 しか上げず、BIZ UDPGothic では太字にならないため、700 に戻す。
-#let apply-palette(body, deck: none) = {
+// デッキ全体の書式とデータを一度に設定する。
+// metropolis-polylux は strong の太さを 100 しか上げず BIZ UDPGothic で太字にならないため delta: 300 に戻す。
+#let setup-deck(
+  plan: none,
+  sources: (),
+  claims: (),
+  deck: none,
+  text-font: "BIZ UDPGothic",
+  math-font: "New Computer Modern Math",
+  code-font: "HackGen35 Console NF",
+  body,
+) = {
+  let deck-title = if deck != none {
+    deck
+  } else if plan != none and "meta" in plan and "topic" in plan.meta {
+    plan.meta.topic
+  } else {
+    none
+  }
+  show: metropolis.setup.with(
+    text-font: text-font,
+    math-font: math-font,
+    code-font: code-font,
+    text-size: 17pt,
+  )
   set page(
     header: title-header,
     footer: context {
       set text(size: 9pt, fill: muted)
-      if deck != none { deck }
+      if deck-title != none { deck-title }
       h(1fr)
       [#counter(page).get().first() / #counter(page).final().first()]
     },
@@ -52,48 +117,59 @@
     header-ascent: 30%,
     footer-descent: 40%,
   )
-  set text(fill: ink)
+  set text(lang: "ja", fill: ink)
+  set par(leading: 0.66em)
+  set list(spacing: 0.38em)
   set strong(delta: 300)
   show emph: it => text(fill: orange, it.body)
+  deck-data.update((plan: plan, sources: sources, claims: claims))
   body
 }
 
-#let title-slide(title, question, meta) = slide[
-  #set page(header: none, footer: none, margin: (x: 3.2em, y: 2.6em), fill: paper)
-  #set align(left + horizon)
-  #box(width: 36pt, height: 4pt, fill: orange)
-  #v(1.1em)
-  #text(size: 32pt, weight: "bold", fill: navy)[#title]
-  #v(0.5em)
-  #text(size: 16pt, fill: muted)[#question]
-  #place(bottom + left, text(size: 10pt, fill: muted)[#meta])
-]
-
-// 出典は本文から離し、スライドの下端に置く。どのスライドでも同じ位置にあるので、読者は探さずに済む。
-#let source-strip(body) = block(width: 100%, inset: (top: 6pt))[
-  #text(size: 8.5pt, weight: "bold", fill: blue)[出典]
-  #h(0.6em)
-  #text(size: 8.5pt, fill: muted)[#body]
-]
-
-// 本文の上端に主張と説明を置き、図はその下の残りの高さの中央に置く。図が上に寄って下に空白が残るのを避ける。
-#let lesson(title, body, quiet: false, source: none) = slide({
-  set align(top)
-  heading(level: 1, title)
-  v(if quiet { 0.4fr } else { 0.9em })
-  body
-  v(if quiet { 0.6fr } else { 1fr })
-  if source != none {
-    source-strip(source)
+// 出典は本文から離し、スライドの下端に固定する。claims から自動解決した ID も並べる。
+#let source-strip(body, claims: ()) = context {
+  let auto-ids = _source-ids-for-claims(deck-data.get(), claims)
+  if body != none or auto-ids.len() > 0 {
+    block(width: 100%, inset: (top: 6pt))[
+      #text(size: 8.5pt, weight: "bold", fill: blue)[出典]
+      #h(0.6em)
+      #if body != none {
+        text(size: 8.5pt, fill: muted)[#body]
+        if auto-ids.len() > 0 { h(0.4em) }
+      }
+      #if auto-ids.len() > 0 {
+        text(size: 8.5pt, fill: muted)[#auto-ids.map(id => "[" + id + "]").join(" ")]
+      }
+    ]
   }
-})
+}
 
+#let source-mark(id) = [
+  #metadata((id: id)) <deck-source>
+  #text(size: 8.5pt, fill: muted)[[#id]]
+]
+
+#let source-entry(id, title, location, inspected, retrieved, limitation) = block(
+  width: 100%,
+  inset: (y: 3.5pt),
+  [
+    #text(size: 9.8pt, weight: "bold", fill: navy)[[#id] #title]
+    #linebreak()
+    #text(size: 8.3pt, fill: muted)[#location · 確認範囲: #inspected · 取得日: #retrieved]
+    #if limitation != none and limitation != "" {
+      linebreak()
+      text(size: 8.3pt, fill: muted)[制約: #limitation]
+    }
+  ],
+)
+
+// 本文・見出し・補足の共通部品。
 #let claim(body, quiet: false) = block(width: if quiet { 90% } else { 100% })[
   #text(size: if quiet { 21pt } else { 22pt }, weight: "bold", fill: navy)[#body]
 ]
 
 #let prose(body, quiet: false, width: 100%) = block(width: width)[
-  #set text(size: if quiet { 16pt } else { 15pt }, fill: if quiet { ink } else { rgb("#2c3644") })
+  #set text(size: if quiet { 16pt } else { 15pt }, fill: if quiet { ink } else { body-ink })
   #set par(
     leading: if quiet { 0.86em } else { 0.76em },
     spacing: if quiet { 1.15em } else { 0.72em },
@@ -107,117 +183,49 @@
   #text(size: 11pt, fill: muted)[#body]
 ]
 
-#let source-mark(id) = text(size: 8.5pt, fill: muted)[[#id]]
+#let _kicker-badge(label) = [
+  #box(width: 22pt, height: 3pt, fill: orange, baseline: -3pt)
+  #h(7pt)
+  #text(size: 11pt, weight: "bold", fill: orange-on-pale)[#label]
+]
 
-#let source-entry(id, title, location, inspected, retrieved, limitation) = block(
-  width: 100%,
-  inset: (y: 4pt),
-  [
-    #text(size: 10pt, weight: "bold", fill: navy)[[#id] #title]
-    #linebreak()
-    #text(size: 8.5pt, fill: muted)[#location · 確認範囲: #inspected · 取得日: #retrieved]
-    #if limitation != none {
-      linebreak()
-      text(size: 8.5pt, fill: muted)[制約: #limitation]
-    }
-  ],
-)
+// --- スライド枠の公開関数 ---
 
-#let explainer(
-  title,
-  point,
-  explanation,
-  representation: none,
-  note: none,
-  source: none,
-  lead: none,
-  quiet: false,
-) = lesson(title, [
-  #if lead != none {
-    lead
-    v(0.6em)
+#let title-slide(title, question, meta, id: none) = slide[
+  #set page(header: none, footer: none, margin: (x: 3.2em, y: 2.6em), fill: paper)
+  #_emit-slide-meta("start", id, role: "title")
+  #set align(left + horizon)
+  #box(width: 36pt, height: 4pt, fill: orange)
+  #v(1.1em)
+  #text(size: 32pt, weight: "bold", fill: navy)[#title]
+  #v(0.5em)
+  #text(size: 16pt, fill: muted)[#question]
+  #place(bottom + left, text(size: 10pt, fill: muted)[#meta])
+  #_emit-slide-meta("end", id, role: "title")
+]
+
+#let statement-slide(body, kicker: none, note: none, id: none, role: "overview", claims: ()) = slide[
+  #set page(header: none, footer: none, margin: (x: 4em, y: 3em), fill: paper)
+  #_emit-slide-meta("start", id, role: role, claims: claims)
+  #set align(left + horizon)
+  #if kicker != none {
+    box(width: 28pt, height: 3pt, fill: orange, baseline: -4pt)
+    h(8pt)
+    text(size: 12pt, weight: "bold", fill: orange-on-pale)[#kicker]
+    v(0.9em)
   }
-  #claim(point, quiet: quiet)
-  #v(if quiet { 0.85em } else { 0.45em })
-  #if explanation != [] {
-    prose(
-      explanation,
-      quiet: quiet,
-      width: if quiet and representation == none { 86% } else { 100% },
-    )
-  }
-  #if representation != none {
-    v(1fr)
-    // 図は中央に置くが、表やまとめの中身まで中央揃えにしないよう、内側で左揃えに戻す。
-    align(center, block({
-      set align(left)
-      representation
-    }))
-    v(1fr)
-  }
+  #text(size: 32pt, weight: "bold", fill: navy)[#body]
   #if note != none {
-    v(0.55em)
-    supplement(note)
+    v(1em)
+    text(size: 15pt, fill: muted)[#note]
   }
-], quiet: quiet, source: source)
+  #_emit-slide-meta("end", id, role: role)
+]
 
-// active: true は、その図で読者に注目してほしい段階に一つだけ付ける。
-#let stage(title, body, active: false) = block(
-  width: 100%,
-  inset: (x: 10pt, y: 8pt),
-  radius: 3pt,
-  fill: if active { pale-orange } else { white },
-  stroke: if active { 1pt + orange } else { 0.6pt + rule-blue },
-  [
-    #text(size: 11.5pt, weight: "bold", fill: if active { orange-on-pale } else { navy })[#title]
-    #v(3pt)
-    #text(size: 12.5pt, fill: ink)[#body]
-  ],
-)
-
-#let quiet-step(number, title, body) = grid(
-  columns: (20pt, 1fr),
-  gutter: 9pt,
-  align(right)[#text(size: 10pt, weight: "bold", fill: blue)[#number]],
-  [
-    #text(size: 11.8pt, weight: "bold", fill: navy)[#title]
-    #h(0.55em)
-    #text(size: 11.2pt, fill: muted)[#body]
-  ],
-)
-
-// 抽象的な段階の地図。構成図を描けない題材で、全体図の代わりに使う。
-// active に節の番号 (0 始まり) を渡すと、その節だけを強調し、残りを薄くする。
-#let roadmap(items, active: none) = {
-  let cells = ()
-  for (i, item) in items.enumerate() {
-    if i > 0 {
-      cells.push(align(center + horizon, text(size: 14pt, fill: muted)[→]))
-    }
-    let on = active == i
-    cells.push(block(
-      width: 100%,
-      inset: (x: 8pt, y: 6pt),
-      radius: 3pt,
-      fill: if on { pale-orange } else { white },
-      stroke: if on { 1pt + orange } else { 0.6pt + rule-blue },
-      text(
-        size: 12pt,
-        weight: "bold",
-        fill: if on { orange-on-pale } else if active == none { navy } else { muted },
-      )[#item],
-    ))
-  }
-  let columns = (1fr,) + range(items.len() - 1).map(_ => (14pt, 1fr)).flatten()
-  grid(columns: columns, gutter: 4pt, ..cells)
-}
-
-// 節の扉。白地の左側に番号と節の名前を置き、細い縦線で区切って、右にその節で答える問いを 1 文で置く。
-// 表紙と扉を青の面で塗ると、資料全体で青の面積が多くなり重く見えるため、白地にしている。
-// figure には、全体図のうちこの節が扱う部分だけを強調したもの (focus) を渡す。
-#let section-slide(number, name, question, figure: none) = slide[
+#let section-slide(number, name, question, figure: none, id: none) = slide[
   #set page(header: none, footer: none, margin: 0pt, fill: paper)
   #set-section([#number #name])
+  #_emit-slide-meta("start", id, role: "section")
   #grid(
     columns: (28%, 1fr),
     rows: 100%,
@@ -240,27 +248,203 @@
       }
     ],
   )
+  #_emit-slide-meta("end", id, role: "section")
 ]
 
-// 問いか結論を 1 文だけ置くスライド。kicker は「問い」「結論」のような短い札にする。
-#let statement-slide(body, kicker: none, note: none) = slide[
-  #set page(header: none, footer: none, margin: (x: 4em, y: 3em), fill: paper)
-  #set align(left + horizon)
-  #if kicker != none {
-    box(width: 28pt, height: 3pt, fill: orange, baseline: -4pt)
-    h(8pt)
-    text(size: 12pt, weight: "bold", fill: orange-on-pale)[#kicker]
-    v(0.9em)
+#let lesson(title, body, id: none, role: "explain", claims: (), for-id: none, source: none, quiet: false) = slide({
+  set align(top)
+  heading(level: 1, title)
+  _emit-slide-meta("start", id, role: role, claims: claims, for-id: for-id)
+  v(if quiet { 0.4fr } else { 0.9em })
+  body
+  v(if quiet { 0.6fr } else { 1fr })
+  source-strip(source, claims: claims)
+  _emit-slide-meta("end", id, role: role)
+})
+
+#let explainer(
+  title,
+  point,
+  explanation,
+  id: none,
+  role: "explain",
+  claims: (),
+  representation: none,
+  note: none,
+  source: none,
+  lead: none,
+  quiet: false,
+) = lesson(title, [
+  #if lead != none {
+    lead
+    v(0.6em)
   }
-  #text(size: 32pt, weight: "bold", fill: navy)[#body]
+  #claim(point, quiet: quiet)
+  #v(if quiet { 0.85em } else { 0.45em })
+  #if explanation != [] {
+    prose(
+      explanation,
+      quiet: quiet,
+      width: if quiet and representation == none { 86% } else { 100% },
+    )
+  }
+  #if representation != none {
+    v(1fr)
+    align(center, block({
+      set align(left)
+      representation
+    }))
+    v(1fr)
+  }
   #if note != none {
-    v(1em)
-    text(size: 15pt, fill: muted)[#note]
+    v(0.55em)
+    supplement(note)
   }
-]
+], id: id, role: role, claims: claims, source: source, quiet: quiet)
 
-// 目次。items は (節の名前, その節で答える問い) の組の配列で、資料の最初の方に 1 回だけ置く。
-// extra には、まとめや付録のように問いを持たない項目の名前を渡す。番号を付けず、控えめに並べる。
+// 理解確認の問い (静的 2 ページ分離の前半)。答えを先出ししない。
+#let question-slide(title, scenario, prompt, id: none, focus: none, note: none) = lesson(title, [
+  #_kicker-badge[理解の確認]
+  #v(0.45em)
+  #claim(prompt, quiet: true)
+  #v(0.8em)
+  #block(width: 100%, inset: 12pt, radius: 4pt, fill: white, stroke: 0.7pt + rule-blue)[
+    #text(size: 10.5pt, weight: "bold", fill: blue)[条件・状況]
+    #v(4pt)
+    #text(size: 15pt, fill: ink)[#scenario]
+  ]
+  #if focus != none {
+    v(0.9fr)
+    align(center, block({
+      set align(left)
+      focus
+    }))
+    v(0.6fr)
+  }
+  #if note != none {
+    v(0.55em)
+    supplement(note)
+  }
+], id: id, role: "question", quiet: focus == none)
+
+// 理解確認の解答 (静的 2 ページ分離の後半)。for-id で直前の question-slide と結ぶ。
+#let answer-slide(
+  title,
+  conclusion,
+  explanation,
+  id: none,
+  for-id: none,
+  claims: (),
+  representation: none,
+  note: none,
+  source: none,
+) = lesson(title, [
+  #_kicker-badge[帰結と判断の根拠]
+  #v(0.45em)
+  #claim(conclusion, quiet: representation == none)
+  #v(0.55em)
+  #if explanation != [] {
+    prose(explanation, quiet: representation == none)
+  }
+  #if representation != none {
+    v(0.8fr)
+    align(center, block({
+      set align(left)
+      representation
+    }))
+    v(0.8fr)
+  }
+  #if note != none {
+    v(0.55em)
+    supplement(note)
+  }
+], id: id, role: "answer", claims: claims, for-id: for-id, source: source, quiet: representation == none)
+
+// 実際に参照された出典を sources.csv から初出順で自動描画する。多数時は slice: (開始, 終了) で分割できる。
+#let sources-slide(id: none, title: [出典一覧], intro: none, slice: none) = lesson(title, context {
+  let data = deck-data.get()
+  let used = ()
+  for elem in query(<deck-slide>) {
+    let val = elem.value
+    if val.ev == "start" {
+      for sid in _source-ids-for-claims(data, val.claims) {
+        if sid not in used { used.push(sid) }
+      }
+    }
+  }
+  for elem in query(<deck-source>) {
+    let sid = elem.value.id
+    if sid not in used { used.push(sid) }
+  }
+  let by-id = (:)
+  for row in data.sources {
+    by-id.insert(row.at("source_id", default: ""), row)
+  }
+  let subset = if slice != none {
+    let (a, b) = slice
+    let hi = calc.min(b, used.len())
+    if a < hi { used.slice(a, hi) } else { () }
+  } else {
+    used
+  }
+  [#metadata((id: id, rendered: subset)) <deck-sources-rendered>]
+  if intro != none {
+    prose(intro, quiet: true)
+    v(0.4em)
+  }
+  if subset.len() == 0 {
+    text(size: 13pt, fill: muted)[参照済みの出典はありません。]
+  } else {
+    for sid in subset {
+      if sid in by-id {
+        let row = by-id.at(sid)
+        source-entry(
+          sid,
+          row.at("title", default: ""),
+          row.at("url_or_path", default: ""),
+          row.at("inspected_scope", default: ""),
+          row.at("retrieved_at", default: ""),
+          row.at("limitations", default: ""),
+        )
+      }
+    }
+  }
+}, id: id, role: "sources", quiet: true)
+
+// --- 関係別の視覚部品 ---
+
+#let stage(title, body, active: false) = {
+  let st = tone(if active { "focus" } else { "normal" })
+  block(width: 100%, inset: (x: 10pt, y: 8pt), radius: 3pt, fill: st.fill, stroke: st.stroke)[
+    #text(size: 11.5pt, weight: "bold", fill: if active { st.label } else { navy })[#title]
+    #v(3pt)
+    #text(size: 12.5pt, fill: st.text)[#body]
+  ]
+}
+
+// 入れ子の配置図。外側の箱が境界や空間を表し、内側に別の zone や要素を入れられる。
+#let zone(label, body, state: "normal", inset: 10pt) = {
+  let st = tone(state)
+  block(width: 100%, inset: inset, radius: 4pt, fill: st.fill, stroke: st.stroke)[
+    #text(size: 10.5pt, weight: "bold", fill: st.label)[#label]
+    #v(5pt)
+    #body
+  ]
+}
+
+#let roadmap(items, active: none) = {
+  let cells = ()
+  for (i, item) in items.enumerate() {
+    if i > 0 { cells.push(align(center + horizon, text(size: 14pt, fill: muted)[→])) }
+    let st = tone(if active == i { "focus" } else if active == none { "normal" } else { "fade" })
+    cells.push(block(width: 100%, inset: (x: 8pt, y: 6pt), radius: 3pt, fill: st.fill, stroke: st.stroke,
+      text(size: 12pt, weight: "bold", fill: if active == i { st.label } else if active == none { navy } else { muted })[#item],
+    ))
+  }
+  let columns = (1fr,) + range(items.len() - 1).map(_ => (14pt, 1fr)).flatten()
+  grid(columns: columns, gutter: 4pt, ..cells)
+}
+
 #let agenda(items, extra: ()) = {
   let rows = ()
   for (i, (name, question)) in items.enumerate() {
@@ -282,7 +466,6 @@
   )
 }
 
-// よくある誤解を名指しして、正しい理解に置き換える。誤解は消して見せ、残すのは正しい方だけにする。
 #let myth-fact(myth, fact, myth-label: [よくある理解], fact-label: [実際の挙動]) = grid(
   columns: (1fr, 1fr),
   gutter: 14pt,
@@ -298,31 +481,25 @@
   ],
 )
 
-// 図の要素の見せ方。全体図を何度も出し、節ごとに扱う部分だけを強調して残りを薄くするときに使う。
-// "normal" は焦点を決めない全体図、"focus" はいま扱う部分、"fade" は今は扱わない部分。
-#let tone(state) = if state == "focus" {
-  (fill: pale-orange, stroke: 1pt + orange, text: ink, label: orange-on-pale)
-} else if state == "fade" {
-  (fill: paper, stroke: 0.5pt + rule-blue, text: faint, label: faint)
-} else {
-  (fill: white, stroke: 0.8pt + rgb("#9fb1c8"), text: ink, label: blue)
-}
-
-// 表。hot に (列, 行) の組を渡すと、そのセルを答えとして強調する。行 0 は見出しの行である。
-#let data-table(columns, hot: (), ..cells) = {
+#let _styled-table(columns, inset: (x: 8pt, y: 6pt), fill-fn: (x, y) => none, ..cells) = {
   set text(size: 13pt)
   table(
     columns: columns,
-    inset: (x: 8pt, y: 6pt),
+    inset: inset,
     stroke: (x, y) => if y == 0 { (bottom: 1pt + navy) } else { (bottom: 0.5pt + rule-blue) },
-    fill: (x, y) => if (x, y) in hot { pale-orange } else { none },
+    fill: fill-fn,
     ..cells,
   )
 }
+
 #let th(body) = text(size: 0.88em, weight: "bold", fill: muted)[#body]
 
-// 規則を上から順に照らし合わせる過程を、1 枚の表で見せる。
-// 各行は (status, セル...) で、status は "miss" (合わない)、"hit" (ここで決まる)、"skip" (評価されない) のどれか。
+#let data-table(columns, hot: (), ..cells) = _styled-table(
+  columns,
+  fill-fn: (x, y) => if (x, y) in hot { pale-orange } else { none },
+  ..cells,
+)
+
 #let trace-table(columns, header, rows) = {
   let verdict = (
     miss: text(fill: muted)[合わない],
@@ -337,17 +514,14 @@
     cells.push(verdict.at(status))
   }
   let hit-rows = rows.enumerate().filter(((i, r)) => r.at(0) == "hit").map(((i, r)) => i + 1)
-  set text(size: 13pt)
-  table(
-    columns: columns + (auto,),
+  _styled-table(
+    columns + (auto,),
     inset: (x: 8pt, y: 7pt),
-    stroke: (x, y) => if y == 0 { (bottom: 1pt + navy) } else { (bottom: 0.5pt + rule-blue) },
-    fill: (x, y) => if y in hit-rows { pale-orange } else { none },
+    fill-fn: (x, y) => if y in hit-rows { pale-orange } else { none },
     ..cells,
   )
 }
 
-// 式の上下に、式の読み方を短い文で添える。above は前提、below は帰結や記号の意味に使う。
 #let eq-note(equation, above: none, below: none) = align(center, block[
   #set align(center)
   #if above != none {
@@ -361,8 +535,35 @@
   }
 ])
 
-// これまでに分かったことを積み上げる。new 以降の項目が、この節で新しく分かったことになる。
-// new を渡さなければ、すべての項目を同じ強さで並べる。
+// 数式の段階的な導出。各 step は (式, 理由) または (expr: 式, note: 理由, hot: bool)。
+#let derivation(steps, size: 15.5pt) = {
+  let rows = ()
+  let hot-rows = ()
+  for (i, step) in steps.enumerate() {
+    let item = if type(step) == dictionary {
+      step
+    } else {
+      (expr: step.at(0), note: step.at(1, default: none), hot: false)
+    }
+    let is-hot = item.at("hot", default: false)
+    if is-hot { hot-rows.push(i) }
+    rows += (
+      text(size: size, fill: ink)[#item.expr],
+      if item.note != none {
+        text(size: 11.5pt, weight: if is-hot { "bold" } else { "regular" }, fill: if is-hot { orange-on-pale } else { muted })[← #item.note]
+      } else { [] },
+    )
+  }
+  table(
+    columns: (auto, auto),
+    align: (left + horizon, left + horizon),
+    inset: (x: 10pt, y: 9pt),
+    stroke: (x, y) => if y < steps.len() - 1 { (bottom: 0.5pt + rule-blue) } else { none },
+    fill: (x, y) => if y in hot-rows { pale-orange } else { none },
+    ..rows,
+  )
+}
+
 #let recap(items, new: none, size: 15.5pt) = {
   set text(size: size)
   set par(leading: 0.7em)
@@ -380,18 +581,13 @@
   )
 }
 
-// 複数の主体 (クライアント、ALB、アプリなど) の時間の流れを、横に並んだ線で描く。
-// 時刻は左から右へ進む。主体をまたぐやり取りは斜めの矢印、時間の幅は線の上の帯、出来事は線の上の印で表す。
-// items には lane-msg、lane-bar、lane-mark、lane-range で作った値を渡す。
 #let lane-msg(from, to, label: none, hot: false) = (kind: "msg", from: from, to: to, label: label, hot: hot)
 #let lane-bar(lane, from, to, label: none, hot: false) = (kind: "bar", lane: lane, from: from, to: to, label: label, hot: hot)
-// side は印のラベルを置く側で、"below" か "above" を選ぶ。矢印やほかのラベルと重なるときに変える。
 #let lane-mark(lane, at, symbol: "dot", label: none, side: "below", hot: false) = (kind: "mark", lane: lane, at: at, symbol: symbol, label: label, side: side, hot: hot)
 #let lane-range(from, to, label: none) = (kind: "range", from: from, to: to, label: label)
 
 #let lanes(names, span: (0, 60), ticks: none, unit: none, items: (), width: 22, gap: 1.6, label-width: 3.2, size: 12pt) = {
   let (t0, t1) = span
-  // 主体の名前と、時刻 0 の印が重ならないように、線の始まりから少し空ける。
   let pad = 0.4
   let x(t) = label-width + pad + (t - t0) / (t1 - t0) * (width - pad)
   let y(lane) = -lane * gap
@@ -421,7 +617,6 @@
         rect((x(item.from), y(item.lane) + 0.13), (x(item.to), y(item.lane) - 0.13),
           fill: if item.hot { pale-orange } else { pale-blue }, stroke: 0.8pt + color, radius: 0.06)
         if item.label != none {
-          // 帯の名前は左端にそろえる。中央に置くと、帯の上を横切る矢印のラベルと重なりやすい。
           content((x(item.from) + 0.1, y(item.lane) + 0.42), anchor: "west",
             text(size: 0.9em, fill: if item.hot { orange-on-pale } else { blue })[#item.label])
         }
@@ -431,7 +626,6 @@
         let color = if item.hot { orange } else { navy }
         line((x(ta), y(la)), (x(tb), y(lb)), stroke: 1.1pt + color, mark: (end: ">", fill: color, scale: 0.8))
         if item.label != none {
-          // ラベルは線の中点の右に置き、線と重ならない側 (下向きの矢印なら上、上向きなら下) へ伸ばす。
           content(((x(ta) + x(tb)) / 2 + 0.2, (y(la) + y(lb)) / 2), anchor: if lb > la { "south-west" } else { "north-west" },
             text(size: 0.9em, fill: if item.hot { orange-on-pale } else { ink })[#item.label])
         }

@@ -59,3 +59,11 @@
 
 # Retired Python implementation of ctxguard (replaced by Go binary built at chezmoi apply).
 .local/lib/ctxguard
+
+# Retired files from topic-learning-slides redesign (consolidated into 3 references and 3 workspace files).
+.agents/skills/topic-learning-slides/references/argument.md
+.agents/skills/topic-learning-slides/references/explanation-patterns.md
+.agents/skills/topic-learning-slides/references/research.md
+.agents/skills/topic-learning-slides/references/typst-polylux.md
+.agents/skills/topic-learning-slides/assets/workspace-template/research
+.agents/skills/topic-learning-slides/assets/workspace-template/synthesis
