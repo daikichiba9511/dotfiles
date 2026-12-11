@@ -182,3 +182,51 @@ rex.bind("ctrl+b>f", "float_toggle", { label = "float-shell" })
 rex.bind("ctrl+b>shift+f", "float_kill", { label = "float-shell" })
 rex.bind("ctrl+b>v", "float_toggle", { label = "float-nvim", command = { "nvim" } })
 rex.bind("ctrl+b>shift+v", "float_kill", { label = "float-nvim" })
+
+-- ~/.config/wezterm/keybinds.lua:93-95,121-; ctrl+alt+k (line 42) is omitted because Option does not reach Rex as alt.
+rex.bind("ctrl+shift+x", "pane.copy_mode.enter")
+rex.bind("alt+pageup", "client.scroll.page_up")
+rex.bind("alt+pagedown", "client.scroll.page_down")
+
+local copy_mode_moves = {
+  h = "left", left = "left",
+  j = "down", down = "down",
+  k = "up", up = "up",
+  l = "right", right = "right",
+  w = "word_forward", b = "word_backward", e = "word_end",
+  ["shift+w"] = "big_word_forward", ["shift+b"] = "big_word_backward", ["shift+e"] = "big_word_end",
+  ["0"] = "line_start", ["shift+6"] = "line_first_non_blank", ["shift+4"] = "line_end",
+  ["shift+h"] = "screen_top", ["shift+m"] = "screen_middle", ["shift+l"] = "screen_bottom",
+  ["ctrl+u"] = "half_page_up", ["ctrl+d"] = "half_page_down",
+  pageup = "page_up", pagedown = "page_down",
+  ["ctrl+y"] = "scroll_up", ["ctrl+e"] = "scroll_down",
+  g = "history_top", ["shift+g"] = "history_bottom",
+  ["shift+["] = "paragraph_backward", ["shift+]"] = "paragraph_forward",
+}
+for key, to in pairs(copy_mode_moves) do
+  rex.bind("copy_mode/" .. key, "pane.copy_mode.move", { to = to })
+end
+-- 0 is line_start, so counts start at 1 as in vim.
+for digit = 1, 9 do
+  rex.bind("copy_mode/" .. digit, "pane.copy_mode.count", { digit = digit })
+end
+rex.bind("copy_mode/v", "pane.copy_mode.select", { mode = "char" })
+rex.bind("copy_mode/space", "pane.copy_mode.select", { mode = "char" })
+rex.bind("copy_mode/shift+v", "pane.copy_mode.select", { mode = "line" })
+rex.bind("copy_mode/ctrl+v", "pane.copy_mode.select", { mode = "block" })
+rex.bind("copy_mode/o", "pane.copy_mode.swap_ends")
+rex.bind("copy_mode/y", "pane.copy_mode.yank")
+rex.bind("copy_mode/enter", "pane.copy_mode.yank")
+rex.bind("copy_mode/shift+y", "pane.copy_mode.copy_to_line_end")
+rex.bind("copy_mode//", "pane.copy_mode.search", { direction = "forward" })
+rex.bind("copy_mode/shift+/", "pane.copy_mode.search", { direction = "backward" })
+rex.bind("copy_mode/n", "pane.copy_mode.search_again", { direction = "same" })
+rex.bind("copy_mode/shift+n", "pane.copy_mode.search_again", { direction = "opposite" })
+rex.bind("copy_mode/f", "pane.copy_mode.find", { direction = "forward" })
+rex.bind("copy_mode/shift+f", "pane.copy_mode.find", { direction = "backward" })
+rex.bind("copy_mode/t", "pane.copy_mode.find", { direction = "forward", till = true })
+rex.bind("copy_mode/shift+t", "pane.copy_mode.find", { direction = "backward", till = true })
+rex.bind("copy_mode/;", "pane.copy_mode.find_again", { direction = "same" })
+rex.bind("copy_mode/,", "pane.copy_mode.find_again", { direction = "opposite" })
+rex.bind("copy_mode/escape", "pane.copy_mode.exit")
+rex.bind("copy_mode/q", "pane.copy_mode.exit")
