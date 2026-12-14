@@ -488,7 +488,9 @@ func recordPostToolTelemetry(session map[string]any, ev NormalizedEvent) {
 }
 
 type ThresholdCheck struct {
-	WarnReason     string
+	WarnReason string
+	// WarnLimit は、警告と同じ指標で、どこまで進むとロックするかと残りを言う (警告の文面に使う)。
+	WarnLimit      string
 	SoftLockReason string
 	HardLockReason string
 }
@@ -546,7 +548,8 @@ func checkThresholds(session map[string]any, cfg Config) ThresholdCheck {
 		maxCompactions = 0
 	}
 	compactionCount := sessionCompactionCount(session)
-	// ctx_pct gating only applies on the final lap so earlier laps can reach natural auto-compaction.
+	// ctx_pct と ctx_tokens は最後の周 (圧縮の回数が上限に達した後) だけで見る。それより前の周は、ハーネスの自動の
+	// 圧縮まで進ませる。目的は、圧縮を重ねて長くなったセッションが、過去の会話から文脈を拾って汚れるのを防ぐこと。
 	isFinalLap := !th.LockOnCompaction || compactionCount >= maxCompactions
 
 	lockActiveMin := th.LockActiveMinutes
@@ -568,7 +571,7 @@ func checkThresholds(session map[string]any, cfg Config) ThresholdCheck {
 		}
 	} else if isFinalLap && hasPct && ctxPct >= hardPct {
 		res.HardLockReason = fmt.Sprintf("hard_ctx_pct=%.1f%%>=%.0f%%", ctxPct, hardPct)
-	} else if ctxTokens >= hardToks {
+	} else if isFinalLap && ctxTokens >= hardToks {
 		res.HardLockReason = fmt.Sprintf("hard_ctx_tokens=%d>=%d", ctxTokens, hardToks)
 	} else if getString(session, "state") == "DRAINING" {
 		usedDrainTools := toolCalls - getInt(session, "drain_started_tool_calls")
@@ -583,7 +586,7 @@ func checkThresholds(session map[string]any, cfg Config) ThresholdCheck {
 	// SOFT LOCK checks (trigger DRAINING mid-turn; lock at turn boundary/Stop)
 	if isFinalLap && hasPct && ctxPct >= th.LockCtxPct {
 		res.SoftLockReason = fmt.Sprintf("ctx_pct=%.1f%%>=%.0f%%", ctxPct, th.LockCtxPct)
-	} else if ctxTokens >= th.LockCtxTokens {
+	} else if isFinalLap && ctxTokens >= th.LockCtxTokens {
 		res.SoftLockReason = fmt.Sprintf("ctx_tokens=%d>=%d", ctxTokens, th.LockCtxTokens)
 	} else if activeMin >= lockActiveMin {
 		res.SoftLockReason = fmt.Sprintf("active_min=%.1f>=%.0fm", activeMin, lockActiveMin)
@@ -594,12 +597,16 @@ func checkThresholds(session map[string]any, cfg Config) ThresholdCheck {
 	// WARN checks
 	if isFinalLap && hasPct && ctxPct >= th.WarnCtxPct {
 		res.WarnReason = fmt.Sprintf("ctx_pct=%.1f%%>=%.0f%%", ctxPct, th.WarnCtxPct)
-	} else if ctxTokens >= th.WarnCtxTokens {
+		res.WarnLimit = fmt.Sprintf("ctx_pct が %.0f%% でロック (残り %.1f ポイント。最後の周なので、次の圧縮はできない)", th.LockCtxPct, th.LockCtxPct-ctxPct)
+	} else if isFinalLap && ctxTokens >= th.WarnCtxTokens {
 		res.WarnReason = fmt.Sprintf("ctx_tokens=%d>=%d", ctxTokens, th.WarnCtxTokens)
+		res.WarnLimit = fmt.Sprintf("ctx_tokens が %d でロック (残り %d。最後の周なので、次の圧縮はできない)", th.LockCtxTokens, th.LockCtxTokens-ctxTokens)
 	} else if activeMin >= th.WarnActiveMinutes {
 		res.WarnReason = fmt.Sprintf("active_min=%.1f>=%.0fm", activeMin, th.WarnActiveMinutes)
+		res.WarnLimit = fmt.Sprintf("稼働 %.0f 分でロック (残り %.1f 分)", lockActiveMin, lockActiveMin-activeMin)
 	} else if toolCalls >= th.WarnToolCalls {
 		res.WarnReason = fmt.Sprintf("tool_calls=%d>=%d", toolCalls, th.WarnToolCalls)
+		res.WarnLimit = fmt.Sprintf("ツール呼び出し %d 回でロック (残り %d 回)", lockTools, lockTools-toolCalls)
 	}
 
 	return res
@@ -1065,7 +1072,8 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 			if !hasNotice(delivered, "WARN") && canDeliverNotice(ev.Harness, ev.Event) {
 				delivered = append(delivered, "WARN")
 				session["delivered_notices"] = delivered
-				notice := fmt.Sprintf("[ctxguard WARN] セッション上限に近づいています (%s)。 新しい大規模変更に着手せず、現在の作業を検証・区切りよく着地させてください。 上限到達時は着地フェーズ（ターン終了時に自動ロック＋機械ハンドオフ生成）へ移行します。", tc.WarnReason)
+				notice := fmt.Sprintf("[ctxguard WARN] 警告の段階です (%s)。作業は続けられます。%s。圧縮は %d/%d 回。 新しい大きな変更を始める前に、区切る位置を決めてください。 ロックの条件に達すると着地フェーズに移り、ターンの終わりに自動でロックして引き継ぎを作ります。",
+					tc.WarnReason, tc.WarnLimit, sessionCompactionCount(session), max(cfg.Thresholds.MaxCompactions, 0))
 				decision = HookDecision{Action: "warn_once", SystemNotice: notice, State: "WARNED"}
 				return nil
 			}

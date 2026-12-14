@@ -957,7 +957,7 @@ func TestMaxCompactionsMultiLapFinalLapPctGatingAndDebounce(t *testing.T) {
 	}
 }
 
-func TestAgyTokenDropCompactionMultiLapAnd1MAbsoluteCap(t *testing.T) {
+func TestAgyTokenDropCompactionMultiLapAndFinalLapTokenCap(t *testing.T) {
 	tmp, repo := setupTestEnv(t)
 	cfgPath := filepath.Join(tmp, "config.json")
 	cfg := map[string]any{
@@ -986,15 +986,26 @@ func TestAgyTokenDropCompactionMultiLapAnd1MAbsoluteCap(t *testing.T) {
 	b, _ := json.Marshal(cfg)
 	_ = os.WriteFile(cfgPath, b, 0o644)
 
-	// 1) 1M window model: even on lap 1 (compactions=0 < 2), absolute ctx_tokens cap still enforces DRAINING
+	// 1) 1M window model: before the final lap (compactions=0 < 2), the ctx_tokens cap does not apply,
+	// so the harness can reach its own auto-compaction. On the final lap the same tokens trigger DRAINING.
 	tr1m := filepath.Join(tmp, "agy_1m.jsonl")
 	_ = os.WriteFile(tr1m, []byte(`{"created_at":"2026-12-10T01:00:00Z","input_tokens":165000}`+"\n"), 0o644)
 	agyStatuslineTap(map[string]any{"conversationId": "agy-1m", "context_window": map[string]any{"used_percentage": 16.5}})
 	d1m := HandleNormalizedEvent(NormalizedEvent{
 		Harness: "agy", Event: "pre_tool", SessionID: "agy-1m", Cwd: repo, TranscriptPath: tr1m, ToolName: "read_file",
 	})
-	if d1m.Action != "allow" || d1m.State != "DRAINING" {
-		t.Fatalf("expected 1M absolute ctx_tokens cap to trigger DRAINING on lap 1, got %+v", d1m)
+	if d1m.Action != "allow" || d1m.State != "ACTIVE" {
+		t.Fatalf("expected no ctx_tokens cap on lap 1, got %+v", d1m)
+	}
+	_ = LockedJSON(SessionPath("agy", "agy-1m"), func(s map[string]any) error {
+		s["compaction_count"] = 2
+		return nil
+	})
+	dFinal := HandleNormalizedEvent(NormalizedEvent{
+		Harness: "agy", Event: "pre_tool", SessionID: "agy-1m", Cwd: repo, TranscriptPath: tr1m, ToolName: "read_file",
+	})
+	if dFinal.Action != "allow" || dFinal.State != "DRAINING" {
+		t.Fatalf("expected ctx_tokens cap to trigger DRAINING on the final lap, got %+v", dFinal)
 	}
 
 	// 2) Token-drop heuristic increments compaction_count once and resets lap_max_ctx_tokens (no repeat false trigger)
@@ -1045,7 +1056,7 @@ func TestWarnEnforcementModeAutoHandoffNoBlockAndLegacyLockRescue(t *testing.T) 
 			"active_gap_cap_seconds":      300,
 			"extend_active_minutes":       30,
 			"extend_tool_calls":           60,
-			"lock_on_compaction":          true,
+			"lock_on_compaction":          false, // 圧縮を周として数えず、トークン数の上限を初めから効かせる
 			"max_compactions":             2,
 			"compaction_debounce_seconds": 120,
 		},
@@ -1152,7 +1163,7 @@ func TestCompactAutoRecoveryAndHumanUnlockInLockMode(t *testing.T) {
 			"active_gap_cap_seconds":      300,
 			"extend_active_minutes":       30,
 			"extend_tool_calls":           60,
-			"lock_on_compaction":          true,
+			"lock_on_compaction":          false, // 圧縮を周として数えず、トークン数の上限を初めから効かせる
 			"max_compactions":             2,
 			"compaction_debounce_seconds": 120,
 		},
@@ -1246,7 +1257,7 @@ func TestAutoResumeOnSessionStartAcrossHarnessesAndGuards(t *testing.T) {
 			"active_gap_cap_seconds":      300,
 			"extend_active_minutes":       30,
 			"extend_tool_calls":           60,
-			"lock_on_compaction":          true,
+			"lock_on_compaction":          false, // 圧縮を周として数えず、トークン数の上限を初めから効かせる
 			"max_compactions":             2,
 			"compaction_debounce_seconds": 120,
 		},
@@ -1337,5 +1348,60 @@ func TestAutoResumeOnSessionStartAcrossHarnessesAndGuards(t *testing.T) {
 	runAgyHook("SessionStart", map[string]any{"conversationId": "expired-agy", "cwd": repo}, &outExpired)
 	if strings.TrimSpace(outExpired.String()) != "{}" {
 		t.Fatalf("expected empty {} for expired auto-resume TTL, got: %s", outExpired.String())
+	}
+}
+
+func TestTokenWarnStatesRemainingUntilLockAndCompactions(t *testing.T) {
+	_, repo := setupTestEnv(t)
+	HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "session_start", SessionID: "warn-tok", Cwd: repo})
+	_ = LockedJSON(SessionPath("claude", "warn-tok"), func(s map[string]any) error {
+		s["ctx_tokens"] = 130000
+		return nil
+	})
+
+	dec := HandleNormalizedEvent(NormalizedEvent{Harness: "claude", Event: "user_prompt", SessionID: "warn-tok", Cwd: repo, PromptText: "next"})
+
+	if dec.Action != "warn_once" {
+		t.Fatalf("expected warn_once, got %+v", dec)
+	}
+	for _, want := range []string{
+		"警告の段階です (ctx_tokens=130000>=120000)",
+		"作業は続けられます",
+		"ctx_tokens が 160000 でロック (残り 30000。最後の周なので、次の圧縮はできない)",
+		"圧縮は 0/0 回",
+	} {
+		if !strings.Contains(dec.SystemNotice, want) {
+			t.Fatalf("notice lacks %q: %s", want, dec.SystemNotice)
+		}
+	}
+}
+
+func TestTokenThresholdsApplyOnlyOnTheFinalLap(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Thresholds.LockOnCompaction = true
+	cfg.Thresholds.MaxCompactions = 2
+	cfg.Thresholds.WarnCtxTokens = 240000
+	cfg.Thresholds.LockCtxTokens = 320000
+	cfg.Thresholds.HardLockCtxTokens = 380000
+
+	// 圧縮が残っている周では、強制ロックの閾値を超えても止めない (ハーネスの自動の圧縮に任せる)
+	early := checkThresholds(map[string]any{"ctx_tokens": 400000, "compaction_count": 1}, cfg)
+	if early.WarnReason != "" || early.SoftLockReason != "" || early.HardLockReason != "" {
+		t.Fatalf("expected no token threshold before the final lap, got %+v", early)
+	}
+
+	warned := checkThresholds(map[string]any{"ctx_tokens": 250000, "compaction_count": 2}, cfg)
+	if warned.WarnReason != "ctx_tokens=250000>=240000" || warned.SoftLockReason != "" || warned.HardLockReason != "" {
+		t.Fatalf("expected a token warning on the final lap, got %+v", warned)
+	}
+
+	locked := checkThresholds(map[string]any{"ctx_tokens": 330000, "compaction_count": 2}, cfg)
+	if locked.SoftLockReason != "ctx_tokens=330000>=320000" {
+		t.Fatalf("expected a token lock on the final lap, got %+v", locked)
+	}
+
+	stopped := checkThresholds(map[string]any{"ctx_tokens": 390000, "compaction_count": 2}, cfg)
+	if stopped.HardLockReason != "hard_ctx_tokens=390000>=380000" {
+		t.Fatalf("expected a hard token lock on the final lap, got %+v", stopped)
 	}
 }
