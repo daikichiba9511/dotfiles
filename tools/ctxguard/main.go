@@ -59,6 +59,18 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	sub := args[0]
 	rest := args[1:]
 
+	// Resolve help before any command can open session state or launch a test.
+	if sub == "help" {
+		if len(rest) == 0 || rest[0] == "-h" || rest[0] == "--help" {
+			printUsage(stdout)
+			return 0
+		}
+		return printCommandHelp(rest[0], stdout, stderr)
+	}
+	if hasFlag(rest, "--help") || hasFlag(rest, "-h") {
+		return printCommandHelp(sub, stdout, stderr)
+	}
+
 	switch sub {
 	case "hook":
 		if len(rest) < 2 {
@@ -488,23 +500,6 @@ func splitPositionalAndFlags(args []string, valueFlags map[string]bool) ([]strin
 		pos = append(pos, a)
 	}
 	return pos, flags
-}
-
-func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, `ctxguard - Cross-harness session TTL, clean handoff, and deliverable-only audit.
-
-Usage:
-  ctxguard hook <codex|claude|agy> <event>
-  ctxguard statusline-tap <claude|agy>
-  ctxguard status [--all]
-  ctxguard rereads [--json]
-  ctxguard extend [--session <ref>]
-  ctxguard unlock [--session <ref>]
-  ctxguard allow-history [--session <ref>] [--ttl-minutes 20]
-  ctxguard handoff [--session <ref>] [--lock]
-  ctxguard resume [--raw-json]
-  ctxguard check [--source-harness ...] [--auditor-harness ...] [--model ...] [--files ...] [--requirement ...] [--test-cmd ...] [--dry-run]
-  ctxguard job <job_id> <artifact_path> [--status running] [--session <ref>]`)
 }
 
 func main() {
