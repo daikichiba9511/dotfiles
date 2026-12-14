@@ -1,44 +1,68 @@
 #!/bin/bash
+set -euo pipefail
+
 input=$(cat)
+[ -z "${input//[[:space:]]/}" ] && input="{}"
 
-# Extract from JSON
-CURRENT_DIR=$(echo "$input" | jq -r '.workspace.current_dir // "?"' | xargs basename)
-CONTEXT_USED=$(echo "$input" | jq -r '.context_window.used_percentage // empty')
-MODEL_NAME=$(echo "$input" | jq -r '.model.display_name // "?"')
-# Effort is only known when explicitly set via env; omit the segment otherwise
-EFFORT="${CLAUDE_CODE_EFFORT_LEVEL:-}"
+{
+    IFS= read -r cwd
+    IFS= read -r model
+    IFS= read -r effort
+    IFS= read -r remaining
+    IFS= read -r limits
+} < <(jq -r '
+    def left:
+        if .remaining_percentage != null then .remaining_percentage
+        elif .used_percentage != null then 100 - .used_percentage
+        else null end
+        | if . == null then "" else ([0, round] | max | tostring) end;
+    (.workspace.current_dir // .cwd // ""),
+    (.model.display_name // .model.id // "?"),
+    (.effort.level // ""),
+    (.context_window | left),
+    ([
+        (.rate_limits.five_hour | left | select(. != "") | "5h " + . + "%"),
+        (.rate_limits.seven_day | left | select(. != "") | "7d " + . + "%")
+    ] | join(" "))
+' <<< "$input")
 
-# User and Host
-USER=$(whoami)
-HOST=$(hostname -s)
-
-# Git branch (skip optional locks)
-GIT_BRANCH=""
-if git rev-parse --git-dir > /dev/null 2>&1; then
-    BRANCH=$(git --no-optional-locks branch --show-current 2>/dev/null)
-    [ -n "$BRANCH" ] && GIT_BRANCH=" ($BRANCH)"
+effort=${effort:-${CLAUDE_CODE_EFFORT_LEVEL:-}}
+if [ -n "$effort" ]; then
+    shopt -s nocasematch
+    if [[ "$model" != *"($effort)"* && "$model" != *"/$effort" && "$model" != *" $effort" ]]; then
+        model="$model $effort"
+    fi
+    shopt -u nocasematch
 fi
 
-# Context usage info
-CONTEXT_INFO=""
-if [ -n "$CONTEXT_USED" ]; then
-    CONTEXT_USED_INT=$(printf "%.0f" "$CONTEXT_USED")
-    CONTEXT_INFO="${CONTEXT_USED_INT}%"
+printf '\033[1;36m%s\033[0m' "$model"
+if [ -n "$cwd" ]; then
+    directory=$(basename "$cwd")
+    [ "$cwd" = "$HOME" ] && directory='~'
+    printf ' \033[1;34m%s\033[0m' "$directory"
+    branch=$(git --no-optional-locks -C "$cwd" branch --show-current 2>/dev/null || true)
+    if [ -n "$branch" ]; then
+        printf ' \033[1;35m%s\033[0m' "$branch"
+    fi
+fi
+if [ -n "$remaining" ]; then
+    color=33
+    [ "$remaining" -le 20 ] && color=31
+    printf ' \033[1;%smctx %s%%\033[0m' "$color" "$remaining"
 fi
 
-# Tap ctxguard statusline cache and optional TTL badge (fail-safe)
-GUARD_BADGE=""
 if [ -x "$HOME/.local/bin/ctxguard" ]; then
-    GUARD_BADGE=$(printf '%s' "$input" | "$HOME/.local/bin/ctxguard" statusline-tap claude 2>/dev/null || true)
+    badge=$(printf '%s' "$input" | "$HOME/.local/bin/ctxguard" statusline-tap claude 2>/dev/null || true)
+    if [ -n "$badge" ]; then
+        case "$badge" in
+            LOCK*|HANDOFF*) color=31 ;;
+            WARN*|DRAIN*) color=33 ;;
+            *) color=90 ;;
+        esac
+        printf ' \033[%sm[%s]\033[0m' "$color" "$badge"
+    fi
 fi
-if [ -n "$GUARD_BADGE" ]; then
-    CONTEXT_INFO="${CONTEXT_INFO:+$CONTEXT_INFO }[${GUARD_BADGE}]"
+if [ -n "$limits" ]; then
+    printf ' \033[1;32m%s\033[0m' "$limits"
 fi
-
-# Format: [Model] or [Model/effort] user@host:directory (branch) | ctx: X%
-# Cyan for model, green for user@host, blue for directory, magenta for branch, yellow for ctx
-# Dark gray (90m) for separators (: and |)
-MODEL_LABEL="$MODEL_NAME"
-[ -n "$EFFORT" ] && MODEL_LABEL="$MODEL_NAME/$EFFORT"
-printf "\033[01;36m[%s]\033[00m \033[01;32m%s@%s\033[00m\033[90m:\033[00m\033[01;34m%s\033[00m\033[01;35m%s\033[00m \033[90m|\033[00m \033[01;33m%s\033[00m\n" \
-    "$MODEL_LABEL" "$USER" "$HOST" "$CURRENT_DIR" "$GIT_BRANCH" "$CONTEXT_INFO"
+printf '\n'
