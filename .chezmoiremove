@@ -36,7 +36,6 @@
 .agents/skills/research-synthesis
 .agents/skills/security-review
 .agents/skills/skill-lab
-.agents/skills/spec-behavior
 .agents/skills/tdd
 .agents/skills/to-docs
 .agents/skills/update-docs
