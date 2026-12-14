@@ -273,13 +273,16 @@ func WriteStatuslineCache(harness, sessionID string, payload map[string]any) err
 }
 
 func AppendMetric(record map[string]any) error {
-	path := filepath.Join(GetStateDir(), "metrics.jsonl")
+	return appendJSONLine(filepath.Join(GetStateDir(), "metrics.jsonl"), record)
+}
+
+func appendJSONLine(path string, record any) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	lockPath := filepath.Join(dir, ".metrics.jsonl.lock")
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+	lockPath := filepath.Join(dir, "."+filepath.Base(path)+".lock")
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
@@ -295,7 +298,7 @@ func AppendMetric(record map[string]any) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}

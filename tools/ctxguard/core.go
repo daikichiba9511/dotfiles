@@ -37,6 +37,8 @@ type NormalizedEvent struct {
 	ToolName       string
 	ToolInput      map[string]any
 	ToolOutput     map[string]any
+	ToolResponse   any
+	ToolUseID      string
 	InvocationNum  int
 	SessionSource  string // SessionStart source: "startup" | "clear" | "resume" | "compact"
 }
@@ -350,12 +352,16 @@ func checkHistoryBlock(sessionID string, session map[string]any, toolInput map[s
 	return ""
 }
 
-func recordPostToolTelemetry(session map[string]any, toolName string, toolInput, toolOutput map[string]any) {
+func recordPostToolTelemetry(session map[string]any, ev NormalizedEvent) {
+	toolName, toolInput, toolOutput := ev.ToolName, ev.ToolInput, ev.ToolOutput
 	cwd := getString(session, "cwd")
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
 	repoRoot, _ := ResolveRepoInfo(cwd)
+	if err := recordReads(repoRoot, cwd, ev); err != nil {
+		fmt.Fprintln(os.Stderr, "ctxguard: read metrics:", err)
+	}
 
 	tLower := strings.ToLower(toolName)
 	filePath := getString(toolInput, "file_path")
@@ -829,7 +835,7 @@ func HandleNormalizedEvent(ev NormalizedEvent) HookDecision {
 
 		if ev.Event == "post_tool" {
 			session["tool_calls"] = getInt(session, "tool_calls") + 1
-			recordPostToolTelemetry(session, ev.ToolName, ev.ToolInput, ev.ToolOutput)
+			recordPostToolTelemetry(session, ev)
 		}
 
 		// Auto-recover from context-limit lock/drain/handoff after a successful compaction drops tokens below threshold

@@ -194,6 +194,8 @@ func runClaudeHook(eventName string, payload map[string]any, stdout, stderr io.W
 
 	decision := HandleNormalizedEvent(NormalizedEvent{
 		Harness:        "claude",
+		ToolResponse:   payload["tool_response"],
+		ToolUseID:      getString(payload, "tool_use_id"),
 		Event:          normEvent,
 		SessionID:      sessionID,
 		Cwd:            cwd,
@@ -278,6 +280,8 @@ func runCodexHook(eventName string, payload map[string]any, stdout, stderr io.Wr
 
 	decision := HandleNormalizedEvent(NormalizedEvent{
 		Harness:        "codex",
+		ToolResponse:   payload["tool_response"],
+		ToolUseID:      getString(payload, "tool_use_id"),
 		Event:          normEvent,
 		SessionID:      sessionID,
 		Cwd:            cwd,

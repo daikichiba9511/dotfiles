@@ -97,6 +97,9 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 
+	case "rereads":
+		return runRereads(rest, stdout, stderr)
+
 	case "status":
 		all := false
 		for _, a := range rest {
@@ -494,6 +497,7 @@ Usage:
   ctxguard hook <codex|claude|agy> <event>
   ctxguard statusline-tap <claude|agy>
   ctxguard status [--all]
+  ctxguard rereads [--json]
   ctxguard extend [--session <ref>]
   ctxguard unlock [--session <ref>]
   ctxguard allow-history [--session <ref>] [--ttl-minutes 20]
