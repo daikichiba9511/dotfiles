@@ -378,7 +378,7 @@ func formatStatuslineBadge(harness, sessionID string) string {
 		if cmp > 0 {
 			return fmt.Sprintf("%dm(c%d)", mins, cmp)
 		}
-		if mins > 0 {
+		if mins > 0 || harness == "codex" {
 			return fmt.Sprintf("%dm", mins)
 		}
 		return ""

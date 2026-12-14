@@ -99,6 +99,9 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		payload := readStdinJSON(stdin)
 		badge := ""
 		switch harness {
+		case "codex":
+			// Codex hooks already measure context from the transcript. Polling is read-only.
+			badge = formatStatuslineBadge("codex", getString(payload, "session_id"))
 		case "claude":
 			badge = claudeStatuslineTap(payload)
 		case "agy":

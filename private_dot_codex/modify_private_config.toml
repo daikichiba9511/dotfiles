@@ -20,6 +20,11 @@
 {{- /* TUI and subprocess environment. */ -}}
 {{- $config = $config | setValueAtPath "tui.theme" "github" -}}
 {{- $config = $config | setValueAtPath "tui.status_line" (list "model-with-reasoning" "current-dir" "git-branch" "context-remaining" "five-hour-limit" "weekly-limit") -}}
+{{- $config = $config | setValueAtPath "features.tui_extensions_statusline" true -}}
+{{- $config = $config | setValueAtPath "mcp_servers.ctxguard-statusline.command" "python3" -}}
+{{- $config = $config | setValueAtPath "mcp_servers.ctxguard-statusline.args" (list "-I" "-u" (joinPath .chezmoi.homeDir ".codex/statusline.py")) -}}
+{{- $config = $config | setValueAtPath "mcp_servers.ctxguard-statusline.env_vars" (list "CTXGUARD_STATE_DIR" "XDG_STATE_HOME") -}}
+{{- $config = $config | setValueAtPath "tui.status_line_provider" (dict "server" "ctxguard-statusline" "tool" "statusline") -}}
 {{- $config = $config | setValueAtPath "shell_environment_policy.inherit" "core" -}}
 {{- $config = $config | setValueAtPath "shell_environment_policy.include_only" (list "PATH" "HOME" "USER") -}}
 {{- $config = $config | setValueAtPath "shell_environment_policy.exclude" (list "AWS_*" "AZURE_*" "*TOKEN*" "*SECRET*" "*KEY*") -}}

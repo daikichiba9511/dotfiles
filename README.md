@@ -223,6 +223,10 @@ Codex CLI・Claude Code・Antigravity (`agy`) すべてに共通フックを接�
 
 ※ Codex CLI で初めてフックを有効化／更新した後は、Codex 内で `/hooks` を実行して Trust を付与する。
 
+Codex CLI では実験機能 `tui_extensions_statusline` を使い、[ステータスライン](private_dot_codex/statusline.py) に表示中のスレッドの状態を加える。`[12m(c1)]` は稼働時間が12分で、コンテキストを1回圧縮したことを表す。警告時には `[WARN(12m,c1)]` と表示する。稼働時間はフックの実行時に更新される。
+
+設定を反映したら Codex CLI を再起動する。`/statusline` の `Choose a status line provider` で `Codex + ctxguard` と `Default status line` を切り替えられる。
+
 ### コードの再読を計測する
 
 Git の作業ツリー内で `ctxguard rereads` を実行すると、計測開始後の合計と、セッション間で重複したバイト数が多い順に最大15ファイルを表示する。`--json` では全件を出力する。作業ツリーごとに集計し、相対パスとファイル全体の SHA-256 が一致する場合だけ読み取り範囲を比較する。
