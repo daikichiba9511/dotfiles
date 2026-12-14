@@ -215,7 +215,12 @@ Codex CLI・Claude Code・Antigravity (`agy`) すべてに共通フックを接�
 | `ctxguard job <job_id> <artifact_path> [--status running]` | 任意の外部ジョブを手動登録・更新（`pueue` ジョブはハンドオフ時に自動収録） |
 | `ctxguard allow-history [--ttl-minutes 20]` | 人間専用の一時的な過去履歴読取許可 |
 
-※ エージェントのチャット内からは補完付きスキル `/ctxguard-resume`・`/ctxguard-check`・`/ctxguard-handoff`・`/ctxguard-status`（Codex では `$ctxguard-*`）でも起動できる（`extend`・`allow-history` は人間専用のためターミナルから直接実行する）。
+端末では `ctxguard --help` で目的から操作を選び、`ctxguard help rereads` や `ctxguard check --help` で詳しい使い方を確認できる。ヘルプの表示だけでは保存や監査は始まらない。
+
+使い分けを相談するには、Codex で `$ctxguard`、Claude Code と agy で `/ctxguard` を使う。たとえば「`$ctxguard` この作業ツリーで再読の多いファイルを調べ、次回の調査で再利用できる根拠を教えて」と依頼できる。
+
+操作が決まっていれば `ctxguard-status`、`ctxguard-handoff`、`ctxguard-resume`、`ctxguard-check` を同じ接頭辞で直接呼び出せる。`extend`、`unlock`、`allow-history` は人間が別の端末で実行する。
+
 ※ Codex CLI で初めてフックを有効化／更新した後は、Codex 内で `/hooks` を実行して Trust を付与する。
 
 ### コードの再読を計測する

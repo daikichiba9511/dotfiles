@@ -1,0 +1,4 @@
+interface:
+  display_name: "ctxguard"
+  short_description: "再読の計測や作業の引き継ぎに適した操作と、根拠の確かめ方を選ぶ"
+  default_prompt: "$ctxguard を使って、この作業ツリーでの再読を調べ、次回の調査を短くする方法を提案してください。"

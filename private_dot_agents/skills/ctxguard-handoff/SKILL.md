@@ -6,6 +6,6 @@ disable-model-invocation: true
 
 # ctxguard-handoff
 
-1. ユーザーから `--lock` や `--session <ref>` の指定があればそのまま付与して `ctxguard handoff ...` を実行する（指定がなければ `ctxguard handoff`）。
+1. `ctxguard handoff` の対象を確認する。指定がなければ `ctxguard status` で作業ディレクトリと対象を照合し、並行作業時は先頭列の識別子を `--session` に渡す。対象が不明なときは別のセッションを選ばない。`--lock` は明示された場合だけ付ける。
 2. 保存されたハンドオフファイルのパスと ID を報告し、新セッションで `/ctxguard-resume`（または `ctxguard resume`）から再開できる旨を簡潔に伝える。
-3. 汚染防止のため、ハンドオフ用の要約メモや次アクション提案ファイルをリポジトリ内へ作成しない。
+3. 引き継ぎのために会話要約や次の作業案をリポジトリに書かない。別途依頼された調査成果は、根拠を確認した上で独立した文書として残す。
