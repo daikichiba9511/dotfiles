@@ -146,7 +146,7 @@ rex.action{
     end
 
     local _, err = rex.session.new_layer{
-      bounds = args.bounds or { 0.1, 0.1, 0.8, 0.8 },
+      bounds = args.bounds or { 0.05, 0.05, 0.9, 0.9 },
       focus  = true,
       layout = {
         block = {
