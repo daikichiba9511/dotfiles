@@ -7,6 +7,8 @@
 )
 
 // 全体図を 1 つの関数で描き、focus で節ごとの注目箇所だけを切り替える。
+// 解法の要約では assets/solution-map.typ を参考に、処理と工夫を一枚に描く。全体図にも claims を渡す。
+// 処理を追うなら flow-strip、包含を示すなら zone を使う。roadmap は論点の順序を示す。
 #let topic-map(focus: none) = roadmap(
   ([TODO: 論点 1], [TODO: 論点 2]),
   active: focus,
@@ -54,6 +56,7 @@
   ],
   id: "P-05",
   claims: ("C-001",),
+  // 図解するときは quiet を外し、representation に図を渡す。上の本文に図のどこを見て、なぜそう判断できるかを書く。
   quiet: true,
 )
 

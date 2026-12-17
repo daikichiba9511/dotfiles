@@ -426,10 +426,58 @@
 #let zone(label, body, state: "normal", inset: 10pt) = {
   let st = tone(state)
   block(width: 100%, inset: inset, radius: 4pt, fill: st.fill, stroke: st.stroke)[
-    #text(size: 10.5pt, weight: "bold", fill: st.label)[#label]
+    #text(size: 12pt, weight: "bold", fill: st.label)[#label]
     #v(5pt)
     #body
   ]
+}
+
+// 白黒で見ても注目箇所が分かるように、枠の太さも変える。
+#let _diagram-tone(active) = if active {
+  tone("focus") + (stroke: 2pt + orange,)
+} else {
+  tone("normal") + (label: navy,)
+}
+
+// 箱は同じ幅と高さに揃え、間の矢印に操作を添える。
+#let flow-strip(input, steps, focus: none) = {
+  let node(i, body) = {
+    let st = _diagram-tone(i == focus)
+    grid.cell(fill: st.fill, stroke: st.stroke, inset: (x: 5pt, y: 9pt),
+      text(size: 13pt, weight: "bold", fill: st.label, body))
+  }
+  let cells = (node(0, input),)
+  for (i, step) in steps.enumerate() {
+    cells.push(stack(dir: ttb, spacing: 5pt,
+      text(size: 12pt, fill: muted, step.via),
+      cetz.canvas({
+        import cetz.draw: line
+        line((0, 0), (1.6, 0), stroke: 1pt + navy, mark: (end: ">", fill: navy))
+      }),
+    ))
+    cells.push(node(i + 1, step.output))
+  }
+  grid(columns: (1fr,) + (auto, 1fr) * steps.len(), column-gutter: 7pt,
+    align: center + horizon, ..cells)
+}
+
+// 短い区間にも名前と値を付けられるように、ラベルは帯の外側に置く。
+#let split-bar(left-part, right-part, unit: [], focus: none) = {
+  let parts = (left-part, right-part)
+  let labels = ()
+  let bands = ()
+  for (i, part) in parts.enumerate() {
+    assert(part.count > 0, message: "帯を二分するには両方の区間に正の値が必要です。")
+    let st = _diagram-tone(i == focus)
+    labels.push(text(size: 13pt, weight: "bold", fill: st.label)[
+      #part.label #part.count#unit
+    ])
+    bands.push(grid.cell(fill: st.fill, stroke: st.stroke)[])
+  }
+  stack(dir: ttb, spacing: 6pt,
+    grid(columns: (1fr, 1fr), align: (left, right), ..labels),
+    grid(columns: parts.map(part => part.count * 1fr), rows: 26pt, ..bands),
+  )
 }
 
 #let roadmap(items, active: none) = {

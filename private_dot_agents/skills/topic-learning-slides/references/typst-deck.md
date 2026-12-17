@@ -58,6 +58,53 @@
 - `eq-note(equation, above:, below:)` / `derivation(steps, size:)` (各 step は `(式, 理由)` または `(expr:, note:, hot:)`)
 - `lanes(names, span:, ticks:, unit:, items:, width:, gap:, label-width:, size:)` + `lane-msg` / `lane-bar` / `lane-mark` / `lane-range`
 
+### 図の読み方を添える例
+
+`explainer` の `point` に結論、`explanation` に見る箇所と理由、`representation` に図を置く。次は二つの処理を同時に始め、それぞれの所要時間は変わらないと仮定した例。ページと主張の ID は資料に合わせる。
+
+```typst
+#explainer(
+  [並列処理の所要時間],
+  [3秒と5秒の処理を同時に始めると、両方が終わるのは5秒後だ。],
+  [3秒の目盛りで終わるのは処理Aの帯だけだ。処理Bも同じ時間に3秒分進んでいるので、残りは2秒になる。],
+  id: "P-05", claims: ("C-001",),
+  representation: lanes(([処理A], [処理B]),
+    span: (0, 5), ticks: (0, 1, 2, 3, 4, 5), unit: [秒], size: 14pt,
+    items: (
+      lane-range(0, 3, label: [二つの処理が同時に進む]),
+      lane-bar(0, 0, 3), lane-bar(1, 0, 5),
+    ),
+  ),
+)
+```
+
+### 解法を一枚にまとめる作例
+
+解法を要約するときは [解法の全体図の作例](../assets/solution-map.typ) を開き、`slides.typ` の `topic-map` を題材に合わせて書き換える。作例は架空の出品を扱う。上段で二つのモデルの出力が一つの判定に合流し、下段で重みを変えたときの違いが分かる。実際の解法に合わせて経路や小図を組み替え、作例の数値や構成を引き継がない。
+
+全体図は `#lesson([解法名], topic-map(), id: "P-03", role: "overview", claims: ("C-001",))` のようにページ幅を使って置く。ID と主張は資料に合わせる。節扉では `figure: topic-map(focus: "blend", detail: false)` のように上段だけを再掲し、加重平均の箇所を強調する。出力後は全体図のページだけを開いて、入力例から最終出力を追い、どの工夫で何が変わるか説明できるかを確かめる。
+
+### 全体図から分割の詳細へ進む例
+
+10日分の架空の売上記録を使う。テンプレートの `topic-map` を次の例に差し替える。全体図は `representation: topic-map()` で示し、節扉では `figure: topic-map(focus: 1)` で学習用データの箱を強調する。各論では「1〜8日目のデータで学習し、9〜10日目の予測を評価する」と説明し、`representation: periods` で全10日のうち学習に使う期間を示す。
+
+```typst
+#let topic-map(focus: none) = flow-strip([10日分の売上], (
+  (via: [分ける], output: [学習用の8日分]),
+  (via: [学習・予測], output: [2日分の予測値]),
+), focus: focus)
+
+#let periods = split-bar(
+  (label: [学習（1〜8日目）], count: 8),
+  (label: [検証（9〜10日目）], count: 2),
+  unit: [日], focus: 0,
+)
+```
+
+- `flow-strip(input, steps, focus:)` の各段に操作名 `via` と結果 `output` を書く。`focus` は入力を0として箱を数える。操作名は短い言葉にする。
+- `split-bar(left-part, right-part, unit:, focus:)` は二つの正の値から帯の幅と表示値を決める。`focus` は左が0、右が1。どちらの部品も `focus` を省略すれば強調しない。帯の全幅は二つの合計を表す。合計が異なる帯を同じ幅で並べたときに比べられるのは割合だけである。
+- アイコンや出力画像は利用条件を確認し、`slides/figs/` に置く。対象名を近くに添え、画像が根拠になる場合は対応する主張を `claims:` に渡す。元資料の図解をそのまま転用しない。
+
 ## 3. 外部計算プロット (Python SVG) の規約
 
 連続感度曲線・分布・誤差帯・等高線を Python (`uv run --with matplotlib ...` 等) で描く場合、生成スクリプトを `$ws/scripts/` に保存し `$ws/slides/figs/*.svg` に出力して `#image("figs/xxx.svg", width: ...)` で貼る。見た目を揃えるため次を守る。
@@ -83,6 +130,9 @@ uv run --python 3.12 "$skill/scripts/check_deck.py" "$ws"
 機械検査が通っても目視は省かない。`contact.png` と全ページ画像を開き、次を確かめる。
 
 - 主張・本文・図ラベル・数式・出典が読める大きさで、切れ・重なり・1 文字改行がないか
+- 本文を隠しても図から操作の順序や比較する箇所を読み取れるか。帯の比率は元の値と合っているか。色を除いてもラベルや枠から区別できるか
+- 解説で示した箇所が図の中ですぐに見つかり、なぜその結論になるかを読者が自分で説明できるか
+- 全体図と各論を並べたとき、同じ対象を迷わず追えるか。詳しく描いた箇所がページの問いに答えているか
 - `claims` に紐付けた主張内容とスライド本文・図の意味が一致し、根拠の強さ (事実/著者報告/推論/未取得) が読者に伝わるか
 - `question-slide` に答えの先出しがなく、直前の例の単なる数値替えで解けないか
 - `contact.png` 全体で、全体像 → 各論 → 理解確認 → まとめのリズムが見え、詳細事例が本編より目立っていないか
