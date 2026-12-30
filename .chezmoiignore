@@ -11,6 +11,8 @@ Library/LaunchAgents
 {{ end }}
 
 # 共通除外
+home
+home.nix
 README.md
 experiments
 tools

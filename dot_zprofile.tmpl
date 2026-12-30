@@ -1,17 +1,4 @@
-if [ -x /opt/homebrew/bin/brew ]; then
-  export HOMEBREW_PREFIX="/opt/homebrew"
-  export HOMEBREW_CELLAR="/opt/homebrew/Cellar"
-  export HOMEBREW_REPOSITORY="/opt/homebrew"
-  fpath[1,0]="/opt/homebrew/share/zsh/site-functions"
-  export FPATH
-  export PATH="/opt/homebrew/bin:/opt/homebrew/sbin${PATH+:$PATH}"
-  [ -z "${MANPATH-}" ] || { export MANPATH="${MANPATH%"${MANPATH##*[!:]}"}"; export MANPATH=":${MANPATH#"${MANPATH%%[!:]*}"}"; }
-  export INFOPATH="/opt/homebrew/share/info:${INFOPATH:-}"
-fi
-
+{{ include "home/zprofile" -}}
 {{ if eq .environment_profile "nix" -}}
-# Login shells also need Nix when no interactive .zshrc is loaded.
-if [ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]; then
-  . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
-fi
+{{ include "home/nix-daemon.sh" -}}
 {{ end -}}

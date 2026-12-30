@@ -1,0 +1,10 @@
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+# 毎朝の自動更新で、公開直後に汚染されたリリースを取り込まないよう待機期間を置く。
+# 急ぎのセキュリティ修正は `mise upgrade --minimum-release-age 0 <tool>` で手動で入れる。
+minimum_release_age = "7d"
+
+[settings.github]
+# gh CLI がmacOS Keychainに保存したトークンをmiseが必要時のみ取得する。
+# GITHUB_TOKENを常時exportせず、他プロセスへの露出を避ける。
+credential_command = "gh auth token"
