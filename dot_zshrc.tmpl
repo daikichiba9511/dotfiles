@@ -20,13 +20,17 @@ unsetopt beep
 DIRSTACKSIZE=100
 
 # --- 補完（1回だけ）
+typeset -U path fpath
 fpath=(~/.local/share/zsh/site-functions /opt/homebrew/share/zsh/site-functions ~/.zsh $fpath)
 autoload -Uz compinit
-if [[ -n ${ZDOTDIR}/.zcompdump(#qN.mh+24) ]]; then
-  compinit
+_zcompdump="${ZDOTDIR:-$HOME}/.zcompdump"
+_zcompdump_fresh=(${_zcompdump}(N.mh-24))
+if (( ${#_zcompdump_fresh} )); then
+  compinit -C -d "$_zcompdump"  # キャッシュ使用（24時間以内なら再生成しない）
 else
-  compinit -C  # キャッシュ使用（24時間以内なら再生成しない）
+  compinit -d "$_zcompdump"
 fi
+unset _zcompdump _zcompdump_fresh
 zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'
 zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
 
@@ -132,7 +136,7 @@ osc52() {
 
 # --- その他
 export DOCKER_BUILDKIT=1
-export GPG_TTY="$(tty)"
+export GPG_TTY="${TTY:-$(tty)}"
 [[ -n "$TMUX" ]] && stty erase '^?' 2>/dev/null
 
 # --- 最小プロンプト（外部プロセスを起動しない）

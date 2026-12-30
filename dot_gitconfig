@@ -6,6 +6,8 @@
   editor = nvim
   pager = hunk pager
   excludesfile = ~/.config/git/ignore
+  fsmonitor = true
+  untrackedCache = true
 
 [alias]
   a = add --verbose
