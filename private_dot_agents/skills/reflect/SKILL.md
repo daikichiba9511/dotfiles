@@ -41,9 +41,9 @@ disable-model-invocation: true
 - `Backlog` には、機械的検査の候補と検出方法を書く。繰り返し発生しているなら `correct` への引き継ぎ候補にする。
 
 ### 承認後の反映ルール
-- 編集先はスキルの元ファイルとする。リポジトリ固有スキルはリポジトリ内のファイル、dotfiles のスキルは `chezmoi source-path` で特定した dotfiles 内のファイルを編集する。
+- 編集先はスキルの元ファイルとする。リポジトリ固有スキルはリポジトリ内のファイル、dotfiles のスキルは `~/dotfiles/private_dot_agents/skills/` 内のファイルを編集する。
 - プラグインキャッシュ（`plugins/cache/` 等）は直接編集しない。外部プラグイン由来なら、承認前に保守コピーの配置先を提示し、承認後に依存資料ごとコピーして編集する。
-- dotfiles の変更を反映するときは `chezmoi apply --force` を実行する。
+- dotfiles の変更は `~/dotfiles/AGENTS.md` に従って反映する。
 - **無断で `git push` や PR 作成は行わない。**
 - 元の失敗で改訂効果を確かめる場合は、編集前に旧版を退避して [スキル改訂手順](../nnc-mode/playbooks/revise.md) を使う。
 

@@ -14,7 +14,7 @@
 
 ## 2. 改訂前の基準を固定して編集する
 
-編集前に dotfiles ルート（`chezmoi source-path`）で改訂前スキルを退避する。
+編集前に `~/dotfiles`で改訂前スキルを退避する。
 
 ```sh
 baseline=$(mktemp -d)

@@ -23,6 +23,12 @@ else
   echo "==> Nix is already installed: $(nix --version)"
 fi
 
+if [[ "$(uname -s)" == Darwin ]]; then
+  generation=$(nix build --impure --no-link --no-update-lock-file --print-out-paths \
+    "$DOTFILES_DIR#homeConfigurations.$USER.activationPackage")
+  exec "$generation/activate"
+fi
+
 # flakeからCLIツールをインストール
 if [ -f "$DOTFILES_DIR/flake.nix" ]; then
   echo "==> Installing CLI tools from flake..."

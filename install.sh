@@ -49,12 +49,6 @@ esac
 
 echo "==> Installing dotfiles (profile: ${profile})..."
 
-# chezmoi をインストール（まだなければ）
-if [ ! -f "$CHEZMOI_BIN" ]; then
-  echo "==> Installing chezmoi..."
-  sh -c "$(curl -fsLS get.chezmoi.io)" -- -b ~/.local/bin
-fi
-
 # dotfiles を clone（まだなければ）
 if [ ! -d "$DOTFILES_DIR" ]; then
   echo "==> Cloning dotfiles..."
@@ -62,6 +56,16 @@ if [ ! -d "$DOTFILES_DIR" ]; then
 else
   echo "==> Updating dotfiles..."
   git -C "$DOTFILES_DIR" pull --ff-only
+fi
+
+if [[ "$profile" == nix && "$(uname -s)" == Darwin ]]; then
+  exec "$DOTFILES_DIR/bin/install-nix"
+fi
+
+# chezmoi をインストール（まだなければ）
+if [ ! -f "$CHEZMOI_BIN" ]; then
+  echo "==> Installing chezmoi..."
+  sh -c "$(curl -fsLS get.chezmoi.io)" -- -b ~/.local/bin
 fi
 
 # マシン固有のプロファイルをchezmoiへ渡す

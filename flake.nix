@@ -1,12 +1,15 @@
 {
-  description = "CLI tools for dotfiles";
+  description = "Personal macOS home and shared CLI packages";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    neovimPkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    home-manager.url = "github:nix-community/home-manager/release-26.11";
     flake-utils.url = "github:numtide/flake-utils";
     hunk = {
       url = "github:modem-dev/hunk";
-      inputs.nixpkgs.follows = "nixpkgs";
+      # Keep the working Hunk build. Newer Clang rejects Zig 0.15.2 on this Mac.
+      inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     };
   };
 
@@ -14,9 +17,14 @@
     {
       self,
       nixpkgs,
+      neovimPkgs,
       flake-utils,
+      home-manager,
       hunk,
     }:
+    let
+      username = builtins.getEnv "USER";
+    in
     # Current nixpkgs no longer supports Intel macOS.
     flake-utils.lib.eachSystem [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ] (
       system:
@@ -103,8 +111,7 @@
           fzf
           lazygit
           gh
-          direnv
-          neovim-unwrapped
+          neovimPkgs.legacyPackages.${system}.neovim-unwrapped
           ghq
           typst
           go
@@ -112,7 +119,9 @@
           # markdown LSP/lint CLIs (consumed by nvim efm-langserver / nvim-lint)
           markdownlint-cli2
           textlint
-        ]);
+        ])
+        # On macOS Home Manager installs direnv and its nix-direnv integration.
+        ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.direnv;
       in
       {
         packages.default = pkgs.buildEnv {
@@ -127,5 +136,21 @@
           '';
         };
       }
-    );
+    )
+    // {
+      # Only the personal Home Manager configuration needs the local account.
+      homeConfigurations = nixpkgs.lib.optionalAttrs (username != "") {
+        ${username} = home-manager.lib.homeManagerConfiguration {
+          pkgs = home-manager.inputs.nixpkgs.legacyPackages.aarch64-darwin;
+          modules = [
+            ./home.nix
+            {
+              home.username = username;
+              home.homeDirectory = builtins.getEnv "HOME";
+              home.packages = [ self.packages.aarch64-darwin.default ];
+            }
+          ];
+        };
+      };
+    };
 }

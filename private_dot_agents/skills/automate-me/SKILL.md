@@ -14,7 +14,7 @@ disable-model-invocation: true
 
 1. 配置先を特定する。
    - プロジェクト限定なら、そのリポジトリ配下の `*-mode/SKILL.md` を探す。
-   - 個人 dotfiles なら `chezmoi source-path "$HOME/.agents/skills/<name>/SKILL.md"` で、編集する dotfiles 内のファイルを特定する（入口が複数エージェントにあっても、編集するファイルは1つ）。
+   - 個人の dotfiles にあるスキルなら `~/dotfiles/private_dot_agents/skills/<name>/SKILL.md` を編集する。
 2. 既存モードが見つかった場合は、現在の本文と未コミット差分を読む。依頼から「更新」か「作り直し」か判別できないときは、編集前に質問ツール（`ask_question` 等、なければ番号付き選択肢）で確認する。
    - **更新モード（既定）**: Step 1 は最終更新以降の履歴（`git log -1 --format=%cI <path>` 以降）に絞り、Step 2 は変更点・不足点のみ尋ね、Step 4 は未矛盾の既存方針を保持したまま差分更新する。
 
@@ -56,7 +56,7 @@ disable-model-invocation: true
 
 1. 草案（または差分）を提示し、各項目について「本人の明言」か「履歴からの推定（根拠件数）」かを添える。
 2. **モードスキルはマニュアルではない。** 一般論（「分かりやすく書く」等）は削り、次の行動を変える具体的なルールだけを残す。本人と「自分の判断基準どおりか」を確認して磨く。
-3. 承認後に、手順 0 で特定したファイルを編集し、dotfiles が対象なら `chezmoi apply --force` で配布する。勝手な `git push` や PR 作成は行わない。構造的な発火・分岐の検証が必要な場合のみ、編集前を退避して [スキル改訂手順](../nnc-mode/playbooks/revise.md) を使う。
+3. 承認後に、手順 0 で特定したファイルを編集し、dotfiles が対象なら `~/dotfiles/AGENTS.md` に従って変更を反映する。勝手な `git push` や PR 作成は行わない。構造的な発火・分岐の検証が必要な場合のみ、編集前を退避して [スキル改訂手順](../nnc-mode/playbooks/revise.md) を使う。
 
 ## ガードレール
 

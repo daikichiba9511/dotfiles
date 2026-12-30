@@ -4,7 +4,7 @@
 </h1>
 
 <p align="center">
-  <strong>Personal development environment managed with <a href="https://www.chezmoi.io/">chezmoi</a></strong>
+  <strong>Personal development environment with Nix and Home Manager</strong>
 </p>
 
 <p align="center">
@@ -19,53 +19,92 @@
 
 ## Quick Start
 
-Personal machines use the Nix profile by default:
+Clone the repository into `~/dotfiles` and choose the profile for this machine.
 
 ```sh
-curl -fsLS https://raw.githubusercontent.com/daikichiba9511/dotfiles/main/install.sh | bash
-```
-
-Work machines use the lighter mise profile explicitly:
-
-```sh
-curl -fsLS https://raw.githubusercontent.com/daikichiba9511/dotfiles/main/install.sh | bash -s -- --profile mise
-```
-
-The profiles have a strict ownership boundary:
-
-| Profile | Global CLI tools | Project runtimes |
-|---------|------------------|------------------|
-| `nix` (default) | Nix profile | Nix dev shells; mise remains available for repositories that declare mise config |
-| `mise` | mise | Each repository's `mise.toml` or supported version file |
-
-Unsupported profile names fail without applying dotfiles.
-
-On the Nix profile, global CLI tools are declared in `flake.nix`. Chezmoi
-reapplies the `dotfiles` Nix profile only when `flake.nix` or `flake.lock`
-changes. It does not run `nix flake update` automatically.
-
-Project-specific Nix environments are explicit. Enter a repository containing
-a development shell and run:
-
-```sh
-nix develop
-```
-
-Starting zsh does not automatically activate a project development shell.
-
-<details>
-<summary><strong>Manual Installation</strong></summary>
-
-```sh
-# Install chezmoi
-sh -c "$(curl -fsLS get.chezmoi.io)" -- -b ~/.local/bin
-
-# Clone and apply
 git clone https://github.com/daikichiba9511/dotfiles.git ~/dotfiles
-~/.local/bin/chezmoi init --source ~/dotfiles --apply
+bash ~/dotfiles/install.sh                 # personal Mac or Linux
+# On a work machine, use the following command instead.
+bash ~/dotfiles/install.sh --profile mise
 ```
 
-</details>
+| Machine | Dotfiles and common tools | Project runtimes |
+|---------|---------------------------|------------------|
+| Personal Apple Silicon Mac | Home Manager, configured in [home.nix](home.nix) and [flake.nix](flake.nix) | Nix development shells with direnv and nix-direnv |
+| Linux, default profile | chezmoi and the Nix profile | Nix development shells |
+| Work, `--profile mise` | chezmoi and mise | The repository's mise configuration |
+
+### Personal Mac
+
+The installer bootstraps Nix and activates Home Manager for the current
+account. The flake reads `USER` and `HOME` at evaluation time. The installer
+and `dots` pass `--impure` for this purpose.
+
+When migrating an existing machine,
+back up conflicting files and native launchers before activation. A previous
+standalone `dotfiles` Nix profile must also be removed to avoid duplicate tools.
+
+Home Manager installs `dots` on the personal Mac. Run it from any directory.
+Graphviz keeps the `dot` command.
+
+```sh
+dots search btop     # Search the shared nixpkgs revision
+dots apply           # Build and activate ~/dotfiles
+dots update          # Update shared CLI packages, keeping Neovim pinned
+dots update nvim     # Update Neovim independently
+dots generations     # Show Home Manager generations
+dots rollback        # Activate the previous generation
+```
+
+To add a common CLI, put its package name (e.g. `btop`) in the `tools` list in
+[flake.nix](flake.nix). For a Mac-only tool, add `pkgs.btop` to `home.packages`
+in [home.nix](home.nix) instead. Include new files in Git so the flake can see
+them. To check the build before applying, run
+`home-manager build --impure --flake ~/dotfiles --no-out-link`. Use `dots apply` to
+activate the configuration.
+
+The two update commands advance separate inputs in `flake.lock`. Shared tools
+use `nixpkgs` and Neovim uses `neovimPkgs`. Hunk has its own pinned build
+dependencies. Both commands leave Hunk, Home Manager packages and the coding
+agent pins unchanged. An update activates the Git-visible configuration,
+including pending edits, before saving the new lock file.
+
+Rollback changes the active generation and leaves the repository untouched.
+Restore the desired configuration and lock file before the next apply to keep
+the older versions. If the previous generation predates `dots`, use
+`home-manager switch --impure --flake ~/dotfiles` to apply the current files again.
+
+Home Manager links static settings, including the zsh files and VS Code
+settings. The shared shell configuration installs the direnv hook once.
+[Agent settings](home/agent-settings.py) remain writable. Activation fills in
+missing defaults and adds hooks while retaining local choices and credentials.
+Review new Codex hooks in `/hooks` before enabling them.
+
+Each project specifies its own runtimes in `flake.nix`. Use `nix develop`
+or review the project's `.envrc` and run `direnv allow` once for automatic
+switching. Use `mise exec -- <command>` for team repositories that need mise.
+
+### Updating coding agents on the personal Mac
+
+Each command checks one vendor release and verifies its checksum during the Nix build.
+
+```sh
+codex update
+claude update
+agy update
+```
+
+The updater builds and activates the current Git-visible configuration with
+the selected release, then saves only that entry in [agents.json](home/agents.json).
+Other pending dotfiles edits are applied as part of the same activation.
+The new binary is used on the next invocation. Commit the pin to share it.
+To revert, restore the previous entry and run `home-manager switch --impure --flake ~/dotfiles`.
+
+### Work machines and Linux
+
+Use `chezmoi apply` to apply edits. On Linux with the Nix profile, changes to
+the flake or its lock file trigger a profile update. The mise profile keeps
+the existing mise activation in zsh.
 
 ---
 
@@ -191,7 +230,9 @@ agy の非対話レビューは `agy -p '/nnc-mode この差分をレビュー�
 
 ## セッション寿命管理・非汚染引き継ぎ（`ctxguard`）
 
-Codex CLI・Claude Code・Antigravity (`agy`) すべてに共通フックを接続し、長期セッションによる劣化（Context Rot）と過去履歴検索によるノイズ混入を防ぐ。本体は Go 単一バイナリ（[`tools/ctxguard/`](tools/ctxguard/)）として `chezmoi apply` 時に `~/.local/bin/ctxguard` へ自動ビルドされ、設定は [`~/.config/ctxguard/config.json`](private_dot_config/ctxguard/config.json)、状態と引き継ぎはリポジトリ外の `~/.local/state/ctxguard/` に保存される。
+Codex CLI、Claude Code、Antigravity（`agy`）で共通のフックを使う。個人用 Mac では Home Manager が [ctxguard](tools/ctxguard/) をビルドし、`~/.local/bin/ctxguard` に配置する。仕事用と Linux では `chezmoi apply` 時にビルドする。
+
+設定は [`~/.config/ctxguard/config.json`](private_dot_config/ctxguard/config.json) で管理する。実行中の状態と引き継ぎ用の記録は `~/.local/state/ctxguard/` に保存する。
 
 - **運用モードとデフォルト上限（OR 条件・Compaction 2回まで許容）**:
   - 運用モード: デフォルトは `enforcement: "warn"`（上限到達時に機械ハンドオフを自動保存・ターン終了時に最新化し、モデルと statusline に通知するが強制遮断はしない）。強制ロックを有効化したい場合は `config.json` を `"enforcement": "lock"` へ切替可能（`lock` モードでも `/compact` による自動復帰と `ctxguard unlock` をサポート）。
@@ -241,7 +282,10 @@ Codex と Claude Code の `PostToolUse` で、`Read` や単純な `cat`、`head`
 
 ```
 ~/dotfiles/
-├── .chezmoiignore          # OS-specific ignore rules
+├── flake.nix               # Common CLI packages and personal Mac configuration
+├── home.nix                # Home Manager modules and dotfiles
+├── home/                   # Shell configuration and coding agents
+├── .chezmoiignore          # Work and Linux ignore rules
 ├── install.sh              # Bootstrap script
 ├── run_once_*.sh.tmpl      # One-time setup scripts
 ├── private_dot_config/     # ~/.config/*

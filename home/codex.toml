@@ -1,0 +1,92 @@
+approval_policy = "never"
+approvals_reviewer = "user"
+experimental_compact_prompt_file = "@HOME@/.codex/compact-prompt.md"
+file_opener = "none"
+model = "gpt-5.6-sol"
+model_reasoning_effort = "high"
+model_verbosity = "medium"
+notify = ["@HOME@/.codex/computer-use/Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient", "turn-ended"]
+plan_mode_reasoning_effort = "xhigh"
+plan_model_reasoning_effort = "max"
+sandbox_mode = "danger-full-access"
+suppress_unstable_features_warning = true
+
+[desktop]
+  appearanceLightCodeThemeId = "rose-pine"
+  codeFontSize = 13
+  conversationDetailMode = "STEPS_PROSE"
+  dock-icon-preference = "codex-system"
+  followUpQueueMode = "queue"
+  sansFontSize = 16
+  show-context-window-usage = false
+  [desktop.appearanceDarkChromeTheme]
+    accent = "#339cff"
+    contrast = 60
+    ink = "#ffffff"
+    opaqueWindows = false
+    surface = "#181818"
+    [desktop.appearanceDarkChromeTheme.fonts]
+      code = "\"UDEV Gothic 35NF\""
+      ui = "\"UDEV Gothic 35NFLG\""
+    [desktop.appearanceDarkChromeTheme.semanticColors]
+      diffAdded = "#40c977"
+      diffRemoved = "#fa423e"
+      skill = "#ad7bf9"
+  [desktop.appearanceLightChromeTheme]
+    accent = "#d7827e"
+    contrast = 70
+    ink = "#575279"
+    opaqueWindows = false
+    surface = "#faf4ed"
+    [desktop.appearanceLightChromeTheme.fonts]
+      code = "\"UDEV Gothic 35NF\""
+      ui = "\"UDEV Gothic 35NFLG\""
+    [desktop.appearanceLightChromeTheme.semanticColors]
+      diffAdded = "#56949f"
+      diffRemoved = "#797593"
+      skill = "#907aa9"
+
+[features]
+  hooks = true
+  memories = true
+  tui_extensions_statusline = true
+
+[mcp_servers]
+  [mcp_servers.ctxguard-statusline]
+    args = ["-I", "-u", "@HOME@/.codex/statusline.py"]
+    command = "python3"
+    env_vars = ["CTXGUARD_STATE_DIR", "XDG_STATE_HOME"]
+
+[memories]
+  consolidation_model = "gpt-5.6-sol"
+  disable_on_external_context = false
+  extract_model = "gpt-5.6-sol"
+  generate_memories = true
+  min_rollout_idle_hours = 2
+  use_memories = true
+
+[plugins]
+  [plugins."browser@openai-bundled"]
+    enabled = true
+  [plugins."chrome@openai-bundled"]
+    enabled = true
+  [plugins."codex-app-tools@openai-bundled"]
+    enabled = true
+  [plugins."computer-use@openai-bundled"]
+    enabled = true
+  [plugins."sites@openai-bundled"]
+    enabled = true
+  [plugins."visualize@openai-bundled"]
+    enabled = true
+
+[shell_environment_policy]
+  exclude = ["AWS_*", "AZURE_*", "*TOKEN*", "*SECRET*", "*KEY*"]
+  include_only = ["PATH", "HOME", "USER"]
+  inherit = "core"
+
+[tui]
+  status_line = ["model-with-reasoning", "current-dir", "git-branch", "context-remaining", "five-hour-limit", "weekly-limit"]
+  theme = "github"
+  [tui.status_line_provider]
+    server = "ctxguard-statusline"
+    tool = "statusline"
