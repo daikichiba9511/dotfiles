@@ -3,179 +3,181 @@
   dotfiles
 </h1>
 
-<p align="center">
-  <strong>Personal development environment with Nix and Home Manager</strong>
-</p>
+個人用の Apple Silicon Mac では、Home Manager で日常的に使うコマンドと設定ファイルを管理する。
+Node.js や pnpm など、プロジェクトごとにバージョンが変わるツールは各リポジトリの Nix Flake で指定する。
+仕事用のマシンと Linux では引き続き chezmoi を使う。
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Neovim-0.10+-57A143?style=flat-square&logo=neovim&logoColor=white" alt="Neovim" />
-  <img src="https://img.shields.io/badge/Ghostty-Terminal-8B47B0?style=flat-square" alt="Ghostty" />
-  <img src="https://img.shields.io/badge/Herdr-Agent%20Multiplexer-286983?style=flat-square" alt="Herdr" />
-  <img src="https://img.shields.io/badge/macOS-Tahoe-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS" />
-  <img src="https://img.shields.io/badge/Ubuntu-24.04-E95420?style=flat-square&logo=ubuntu&logoColor=white" alt="Ubuntu" />
-</p>
+[初回セットアップ](#初回セットアップ) · [個人用 Mac の操作](#個人用-mac-の操作) · [開発環境の切り替え](#開発環境の切り替え) · [設定ファイルの場所](#設定ファイルの場所) · [個人スキルの使い方](#個人スキルの使い方)
 
----
+## 初回セットアップ
 
-## Quick Start
-
-Clone the repository into `~/dotfiles` and choose the profile for this machine.
+Git と curl が使える環境で、このリポジトリを `~/dotfiles` に取得する。
 
 ```sh
 git clone https://github.com/daikichiba9511/dotfiles.git ~/dotfiles
-bash ~/dotfiles/install.sh                 # personal Mac or Linux
-# On a work machine, use the following command instead.
-bash ~/dotfiles/install.sh --profile mise
 ```
 
-| Machine | Dotfiles and common tools | Project runtimes |
-|---------|---------------------------|------------------|
-| Personal Apple Silicon Mac | Home Manager, configured in [home.nix](home.nix) and [flake.nix](flake.nix) | Nix development shells with direnv and nix-direnv |
-| Linux, default profile | chezmoi and the Nix profile | Nix development shells |
-| Work, `--profile mise` | chezmoi and mise | The repository's mise configuration |
+### 実行前に確認する設定
 
-### Personal Mac
+- [Git の設定](dot_gitconfig)にはコミットに使う名前とメールアドレスが含まれる。別のアカウントで使う場合は自分の情報に変更する。
+- 個人用 Mac の [Codex の初期設定](home/codex.toml)では `approval_policy = "never"` と `sandbox_mode = "danger-full-access"` を指定している。既存の設定にこれらの項目がない場合に追加されるため、利用環境に合うかを確認する。
+- 既存の Mac を移行するときは、[Home Manager の配置先](home.nix)と重複するファイルや `~/.local/bin` の既存の CLI を退避する。
+- `nix profile list` に旧 `dotfiles` がある場合は、重複を避けるため移行前に `nix profile remove dotfiles` でその項目を外す。
 
-The installer bootstraps Nix and activates Home Manager for the current
-account. The flake reads `USER` and `HOME` at evaluation time. The installer
-and `dots` pass `--impure` for this purpose.
+### 環境に合うコマンドを実行する
 
-When migrating an existing machine,
-back up conflicting files and native launchers before activation. A previous
-standalone `dotfiles` Nix profile must also be removed to avoid duplicate tools.
+[install.sh](install.sh) は実行時に `git pull --ff-only` でリポジトリを更新する。
+下表からマシンに合うコマンドを**一つだけ**選ぶ。
 
-Home Manager installs `dots` on the personal Mac. Run it from any directory.
-Graphviz keeps the `dot` command.
+| 環境 | 初回に実行するコマンド | 設定とツールの管理 |
+| --- | --- | --- |
+| 個人用 Mac（Apple Silicon） | `bash ~/dotfiles/install.sh` | Nix と Home Manager |
+| Linux（標準構成） | `bash ~/dotfiles/install.sh` | chezmoi と Nix プロファイル |
+| 仕事用（mise 構成） | `bash ~/dotfiles/install.sh --profile mise` | chezmoi と mise |
 
-```sh
-dots search btop     # Search the shared nixpkgs revision
-dots apply           # Build and activate ~/dotfiles
-dots update          # Update shared CLI packages, keeping Neovim pinned
-dots update nvim     # Update Neovim independently
-dots generations     # Show Home Manager generations
-dots rollback        # Activate the previous generation
-```
+個人用 Mac では [bin/install-nix](bin/install-nix) が必要に応じて Nix をインストールし、現在のユーザーに Home Manager の設定を適用する。
+完了後に新しいターミナルを開き、`dots --help` と `dots generations` で確認する。
 
-To add a common CLI, put its package name (e.g. `btop`) in the `tools` list in
-[flake.nix](flake.nix). For a Mac-only tool, add `pkgs.btop` to `home.packages`
-in [home.nix](home.nix) instead. Include new files in Git so the flake can see
-them. To check the build before applying, run
-`home-manager build --impure --flake ~/dotfiles --no-out-link`. Use `dots apply` to
-activate the configuration.
+## 個人用 Mac の操作
 
-The two update commands advance separate inputs in `flake.lock`. Shared tools
-use `nixpkgs` and Neovim uses `neovimPkgs`. Hunk has its own pinned build
-dependencies. Both commands leave Hunk, Home Manager packages and the coding
-agent pins unchanged. An update activates the Git-visible configuration,
-including pending edits, before saving the new lock file.
+[`dots`](home/dots.sh) はどのディレクトリから実行しても `~/dotfiles` を使う。Graphviz は従来どおり `dot` で呼び出せる。
 
-Rollback changes the active generation and leaves the repository untouched.
-Restore the desired configuration and lock file before the next apply to keep
-the older versions. If the previous generation predates `dots`, use
-`home-manager switch --impure --flake ~/dotfiles` to apply the current files again.
+| やりたいこと | コマンド | 対象 |
+| --- | --- | --- |
+| パッケージを探す | `dots search btop` | 共通ツール用に固定した nixpkgs |
+| 編集した設定を反映する | `dots apply` | Home Manager の設定一式 |
+| 共通 CLI を更新する | `dots update` | `flake.lock` の `nixpkgs` |
+| Neovim 本体だけを更新する | `dots update nvim` | `flake.lock` の `neovimPkgs` |
+| 過去の構成を確認する | `dots generations` | Home Manager の世代一覧 |
+| 一つ前の構成に戻す | `dots rollback` | 現在有効な世代 |
 
-Home Manager links static settings, including the zsh files and VS Code
-settings. The shared shell configuration installs the direnv hook once.
-[Agent settings](home/agent-settings.py) remain writable. Activation fills in
-missing defaults and adds hooks while retaining local choices and credentials.
-Review new Codex hooks in `/hooks` before enabling them.
+### CLI を追加・削除する
 
-Each project specifies its own runtimes in `flake.nix`. Use `nix develop`
-or review the project's `.envrc` and run `direnv allow` once for automatic
-switching. Use `mise exec -- <command>` for team repositories that need mise.
+たとえば `btop` を使いたいときは、`dots search btop` でパッケージ名を調べる。使う範囲に合わせて編集先を選ぶ。
 
-### Updating coding agents on the personal Mac
+| 使う範囲 | 編集先 | 追加する値 |
+| --- | --- | --- |
+| 個人用 Mac と Linux の Nix 構成で共通 | [flake.nix](flake.nix) の `tools` 内にある `with pkgs; [ … ]` | `btop` |
+| 個人用 Mac のみ | [home.nix](home.nix) の `home.packages` | `pkgs.btop` |
+| 特定のプロジェクトのみ | そのリポジトリの `flake.nix` にある開発シェルの `packages` | `pkgs.btop` |
 
-Each command checks one vendor release and verifies its checksum during the Nix build.
+`~/dotfiles` を編集したら `dots apply` でこの Mac に反映する。削除するときは一覧から該当項目を外して再度 `dots apply` を実行する。
+新しいファイルを Flake から参照するときは、先にそのファイルを `git add` で Git の管理対象に加える。
 
-```sh
-codex update
-claude update
-agy update
-```
+### 更新とロールバック
 
-The updater builds and activates the current Git-visible configuration with
-the selected release, then saves only that entry in [agents.json](home/agents.json).
-Other pending dotfiles edits are applied as part of the same activation.
-The new binary is used on the next invocation. Commit the pin to share it.
-To revert, restore the previous entry and run `home-manager switch --impure --flake ~/dotfiles`.
+`dots update` を実行しても Neovim 本体のバージョンは変わらない。Neovim のプラグインは lazy.nvim が管理する。
+Hunk のビルドに使うパッケージと、Home Manager 側の `home.packages` も共通 CLI とは別に固定している。
 
-### Work machines and Linux
+更新があるときは、変更後の構成をビルドして適用し、成功後に [flake.lock](flake.lock) を書き換える。
+**未コミットの設定変更も一緒に反映される。** 実行前に `git -C ~/dotfiles status --short` で確認できる。
 
-Use `chezmoi apply` to apply edits. On Linux with the Nix profile, changes to
-the flake or its lock file trigger a profile update. The mise profile keeps
-the existing mise activation in zsh.
-
----
-
-## Stack
-
-### Editor
-
-| Tool | Description |
-|------|-------------|
-| **Neovim** | Main editor with lazy.nvim |
-| **blink.cmp** | Completion engine |
-| **nvim-lspconfig + mason** | LSP management |
-| **nvim-treesitter** | Syntax highlighting |
-| **fzf-lua + snacks.nvim** | Fuzzy finder & utilities |
-
-### Terminal & Shell
-
-| Tool | Description |
-|------|-------------|
-| **Ghostty** | GPU-accelerated terminal (main) |
-| **Herdr** | Agent-aware terminal multiplexer |
-| **zsh** | Shell |
-| **zsh prompt** | Minimal prompt without external processes |
-| **mise** | Runtime version manager |
-
-### Theme
-
-| Tool | Theme |
-|------|-------|
-| **Neovim** | Rose Pine |
-| **Ghostty** | Rose Pine Dawn |
-| **Herdr** | Rose Pine Dawn |
-
----
-
-## Keybindings
+Home Manager は適用した構成を「世代」として保存する。`dots rollback` で前の世代に戻しても、作業中のファイルや `flake.lock` は変わらない。
+以前のバージョンを使い続ける場合は、次の `dots apply` の前に設定ファイルと固定バージョンも戻しておく。
 
 <details>
-<summary><strong>Ghostty</strong></summary>
+<summary>反映前にビルドを試す場合や、戻した世代に dots がない場合</summary>
 
-| Key | Action |
-|-----|--------|
-| `Cmd+Shift + k` | New tab |
-| `Cmd+Shift + j` | Close tab |
-| `Cmd+Shift + h/l` | Previous/Next tab |
-| `Cmd+Shift + \` | Split right |
-| `Cmd+Shift + -` | Split down |
-| `Cmd+Shift + w` | Close split |
-| `Ctrl+Shift + h/j/k/l` | Move between splits |
-| `Ctrl+Alt+Shift + h/j/k/l` | Resize split |
+ビルドだけを試すときは次のコマンドを使う。
+
+```sh
+home-manager build --impure --flake ~/dotfiles --no-out-link
+```
+
+現在のファイルを直接反映するには、`dots apply` と同じコマンドを実行する。
+
+```sh
+home-manager switch --impure --flake ~/dotfiles
+```
+
+`--impure` は、[flake.nix](flake.nix) が実行時に環境変数 `USER` と `HOME` からユーザー名とホームディレクトリを取得するために必要になる。
+
+</details>
+
+### コーディングエージェントを更新する
+
+| CLI | 更新コマンド |
+| --- | --- |
+| Codex | `codex update` |
+| Claude Code | `claude update` |
+| Antigravity | `agy update` |
+
+[更新スクリプト](home/update-agent.sh)は、指定した CLI の最新の公式リリースを調べる。Nix が配布元のチェックサムと照合し、Home Manager が構成全体を適用する。
+このとき、ほかの未コミットの設定変更も反映される。
+成功すると [home/agents.json](home/agents.json) の該当する CLI の項目だけが更新され、次回の起動から新しいバージョンを使える。
+
+以前のバージョンに戻すには、該当する項目を元の内容に戻して `dots apply` を実行する。
+ほかの Mac でも同じバージョンを使う場合は、更新した `home/agents.json` をコミットして共有する。
+
+## 開発環境の切り替え
+
+個人用 Mac では Home Manager が direnv と nix-direnv をインストールし、[zsh の設定](home/zshrc)でディレクトリ移動時の処理を登録する。
+
+- 一時的に使う場合は、プロジェクトのルートで `nix develop` を実行する。
+- 自動で切り替える場合は、`.envrc` に `use flake` があることと、ほかに実行される処理を確認してから `direnv allow` を実行する。以後はディレクトリに入ると開発環境が有効になり、外に出ると元の環境に戻る。
+- チームのリポジトリが mise を使う場合は、そこで `mise exec -- <コマンド>` を実行する。
+
+**pnpm が見つからないとき**は、まずプロジェクトの `flake.nix` に pnpm が含まれているかを確認する。
+そのディレクトリで `nix develop --command pnpm --version` が成功し、通常のシェルでは見つからない場合は、`direnv status` で `.envrc` の読み込み状況を確認する。
+`.envrc` を変更したときは、内容を確認して再度 `direnv allow` を実行する。
+
+## 仕事用と Linux での反映
+
+`chezmoi source-path ~/.zshrc` のように配置先から編集元を調べ、`~/dotfiles` 内で編集する。
+`chezmoi diff` で変更を確認してから `chezmoi apply` で反映する。ローカルの変更を上書きしてよい場合は `chezmoi apply --force` を使える。
+
+Linux の Nix 構成では [適用スクリプト](run_onchange_before_15-apply-nix-profile.sh.tmpl) が `flake.nix` または `flake.lock` の変更を検出し、Nix プロファイルを更新する。
+仕事用では [mise の設定](private_dot_config/mise/config.toml.tmpl)を使い、zsh の起動時に mise を有効にする。
+
+## エディタとターミナル
+
+| ツール | 設定 |
+| --- | --- |
+| [Neovim](private_dot_config/nvim/) | lazy.nvim でプラグインを管理。補完は blink.cmp、言語サーバーの設定は nvim-lspconfig と Mason、構文解析は nvim-treesitter、ファイルやコードの検索には snacks.nvim を使う。 |
+| [Ghostty](private_dot_config/ghostty/config) | メインのターミナル。タブ操作と画面分割のキーを WezTerm とそろえている。 |
+| [Rex](private_dot_config/rex/init.lua) | `Cmd+K` で画面を消去し、`Cmd+Shift+K` で新しいタブを開く。`Ctrl+B` に続けて `w` を押すとセッションを選べる。 |
+| [Herdr](private_dot_config/herdr/config.toml) | コーディングエージェントを複数のペインで使う。 |
+| [zsh](home/zshrc) | プロンプトに現在のディレクトリと Git ブランチを表示する。 |
+
+Neovim、Ghostty、Herdr のテーマは Rose Pine Dawn にそろえている。
+
+### キーバインド
+
+<details>
+<summary>Ghostty</summary>
+
+| キー | 操作 |
+| --- | --- |
+| `Cmd+T` または `Cmd+Shift+K` | 新しいタブを開く |
+| `Cmd+Shift+J` | タブを閉じる |
+| `Cmd+Shift+H/L` | 前後のタブに移動する |
+| `Cmd+Shift+Backslash` | 右に分割する |
+| `Cmd+Shift+-` | 下に分割する |
+| `Cmd+Shift+W` | 現在のペインを閉じる |
+| `Ctrl+Shift+H/J/K/L` | ペイン間を移動する |
+| `Ctrl+Alt+Shift+H/J/K/L` | ペインの大きさを変える |
 
 </details>
 
 <details>
-<summary><strong>Herdr</strong> (prefix: <code>Ctrl+b</code>)</summary>
+<summary>Herdr</summary>
 
-| Key | Action |
-|-----|--------|
-| `prefix + v` | Split right |
-| `prefix + -` | Split down |
-| `prefix + h/j/k/l` | Navigate panes |
-| `prefix + c` | New tab |
-| `prefix + n/p` | Next/Previous tab |
-| `prefix + w` | Switch workspaces |
-| `prefix + g` | Open session navigator |
-| `prefix + q` | Detach |
-| `ccs` | Open Claude Code in a right Herdr split |
+`Ctrl+B` を押してから次のキーを押す。
+
+| キー | 操作 |
+| --- | --- |
+| `v` | 右に分割する |
+| `-` | 下に分割する |
+| `h/j/k/l` | ペイン間を移動する |
+| `c` | 新しいタブを開く |
+| `n/p` | 前後のタブに移動する |
+| `w` | ワークスペースを切り替える |
+| `g` | セッションナビゲーターを開く |
+| `q` | セッションから切り離す |
+
+Herdr 内で [`ccs`](bin/ccs) を実行すると、右側のペインに Claude Code が起動する。
 
 </details>
-
----
 
 ## 個人スキルの使い方
 
@@ -197,6 +199,8 @@ Codex では `$nnc-mode`、Claude Code と agy では `/nnc-mode` が共通の�
 | [japanese-tech-revise](private_dot_agents/skills/japanese-tech-revise/SKILL.md) | 既存の日本語技術文書・設計メモ・記事原稿の表記修正、推敲、構成の組み直し、レビュー。 |
 | [japanese-tech-generation](private_dot_agents/skills/japanese-tech-generation/SKILL.md) | メモや資料から、読み手に合わせて日本語の技術記事・設計文書・まとまった解説を新しく書く。 |
 | [explain-agent-work](private_dot_agents/skills/explain-agent-work/SKILL.md) | 直前の差分や実行結果を、図・具体例・理解を確かめる問題のある HTML 教材にする。 |
+| [spec-behavior](private_dot_agents/skills/spec-behavior/SKILL.md) | 表と Mermaid でシステムの振る舞いを記述し、仕様と実装を照合する。 |
+| [topic-learning-slides](private_dot_agents/skills/topic-learning-slides/SKILL.md) | 調べた技術や解法を、出典と図解を含む日本語の学習用スライドにまとめる。 |
 
 コーディング規則は[共通の設計原則](private_dot_agents/skills/nnc-mode/principles/engineering.md)と、[Python](private_dot_agents/skills/nnc-mode/languages/python.md)・[TypeScript](private_dot_agents/skills/nnc-mode/languages/typescript.md) 固有の書き方に分かれる。実験とプロダクトで同じ文書を使い、扱う言語の分だけ読む。
 
@@ -228,33 +232,52 @@ agy の非対話レビューは `agy -p '/nnc-mode この差分をレビュー�
 | 一つの会話で何度か軌道修正した | [reflect](private_dot_agents/skills/reflect/SKILL.md) に「この会話を振り返って」と頼む。次の仕事でも使える判断と、どのスキルのどこを直すかが返る。提案を選んで反映を頼める。 |
 | 同じリポジトリで同種の失敗が繰り返された | [correct](private_dot_agents/skills/correct/SKILL.md) に「列を足すたびに出力側の更新が漏れる。再発を防いで」と頼む。過去の差分から共通の原因を特定し、構造や型、検査で防げるかを実際に確かめる。 |
 
-## セッション寿命管理・非汚染引き継ぎ（`ctxguard`）
+## ctxguard でセッションを引き継ぐ
 
-Codex CLI、Claude Code、Antigravity（`agy`）で共通のフックを使う。個人用 Mac では Home Manager が [ctxguard](tools/ctxguard/) をビルドし、`~/.local/bin/ctxguard` に配置する。仕事用と Linux では `chezmoi apply` 時にビルドする。
+Codex CLI、Claude Code、Antigravity は [ctxguard](tools/ctxguard/) のフックを使う。
+個人用 Mac では Home Manager が `~/.local/bin/ctxguard` に配置する。仕事用と Linux では `chezmoi apply` の際にビルドする。
 
-設定は [`~/.config/ctxguard/config.json`](private_dot_config/ctxguard/config.json) で管理する。実行中の状態と引き継ぎ用の記録は `~/.local/state/ctxguard/` に保存する。
+[設定ファイル](private_dot_config/ctxguard/config.json)は `~/.config/ctxguard/config.json` に配置される。
+セッションの状態と引き継ぎ用の記録は `~/.local/state/ctxguard/` に保存する。
 
-- **運用モードとデフォルト上限（OR 条件・Compaction 2回まで許容）**:
-  - 運用モード: デフォルトは `enforcement: "warn"`（上限到達時に機械ハンドオフを自動保存・ターン終了時に最新化し、モデルと statusline に通知するが強制遮断はしない）。強制ロックを有効化したい場合は `config.json` を `"enforcement": "lock"` へ切替可能（`lock` モードでも `/compact` による自動復帰と `ctxguard unlock` をサポート）。
-  - Compaction 許容: `max_compactions: 2`（2回までは通過・通知、`ctx_pct` ゲートは最終周のみ有効で 1〜2周目はハーネスの自動 Compaction まで走らせる）
-  - 警告 (`WARNED`): `最終周 60% / 240k tok / アクティブ150分 / 300 tool calls`
-  - 上限到達 (`HANDOFF_READY` / `lock` モード時は `DRAINING` → `Stop` で `LOCKED`): `最終周 75% / 320k tok / アクティブ210分 / 400 tool calls`
-  - 非常上限（`lock` モード時は即 `LOCKED`）: `最終周 85% / 380k tok / Compaction 超過 (3回目) / DRAINING 開始後さらに +30 tool calls または +15分`（イベント間隔は5分キャップのため夜間放置では進まない）
-- **完全機械引き継ぎ＋`/clear` 時の自動 `resume`**: 上限到達後の制御返却時（`Stop`）や `ctxguard handoff` で、旧モデルへ1文字も書かせずユーザーの元要件原文・リポジトリ状態・参照ファイル・鮮度 (`stale`) 判定付き検証コマンド記録・対象リポジトリ配下の `pueue` ジョブを機械生成する（次アクション提案は一切引き継がない）。さらに、同一リポジトリ・ブランチで 30 分以内に `/clear` や新規セッションを開始すると `SessionStart` フックが未消費の引き継ぎ事実シートを 1 回だけ自動注入する（`auto_resume_on_session_start`）。
-- **過去ログ遮断**: 通常セッションでは過去トランスクリプト読取を遮断し、人間が明示起動した `/reflect`・`/automate-me`（または `ctxguard allow-history`）のみ20分間許可する。
-- **成果物限定チェック**: `ctxguard check` で `.git` やメモを除外した純粋な成果物差分・生要件・先行テスト結果だけをツールなしの異ベンダー監査モデルへ渡し、忖度・修正提案なしで不整合事実だけを検証する。
+### 警告と上限
+
+既定の設定（`"enforcement": "warn"`）では、上限に達すると `HANDOFF_READY` に移り、引き継ぎ用の記録を自動保存する。モデルとステータスラインに通知し、作業は継続できる。
+各段階の条件は、いずれか一つを満たすと適用される。強制停止は `"lock"` の場合に限る。
+
+| 段階 | コンテキスト使用率 | トークン数 | 稼働時間 | ツール呼び出し |
+| --- | --- | --- | --- | --- |
+| 警告（`WARNED`） | 60% | 240,000 | 150 分 | 300 回 |
+| 上限 | 75% | 320,000 | 210 分 | 400 回 |
+| 強制停止の条件 | 85% | 380,000 | `DRAINING` 開始後にさらに 15 分 | `DRAINING` 開始後にさらに 30 回 |
+
+`max_compactions` の既定値は 2 回。使用率とトークン数は 2 回目の圧縮後から判定し、稼働時間とツール呼び出し回数は最初から判定する。
+稼働時間はイベント間隔を最大 5 分として加算する。
+
+`enforcement` を `"lock"` に変えると、上限に達したセッションは `DRAINING` に移り、`Stop` で `LOCKED` になる。
+表の強制停止条件に達した場合や 3 回目の圧縮が発生した場合は、すぐに `LOCKED` になる。復帰には `/compact` または `ctxguard unlock` を使える。
+
+### 引き継ぎと履歴の扱い
+
+上限に達した後の `Stop` や `ctxguard handoff` の実行時に、元の依頼、リポジトリの状態、参照ファイル、検証結果の鮮度、関連する `pueue` ジョブを記録する。
+引き継ぎにモデルの提案は含めない。同じリポジトリとブランチで 30 分以内に `/clear` または新規セッションを開始すると、`SessionStart` で未使用の記録を一度だけ読み込む。
+
+通常のセッションでは過去の会話ログの読み取りを制限する。利用者が `/reflect`、`/automate-me` または `ctxguard allow-history` を明示的に実行した場合は、既定で 20 分間だけ読み取りを許可する。
+
+`ctxguard check` は元の要件、成果物の差分、先に実行したテストの結果を別の提供元のモデルに渡し、不整合を調べる。
+`.git` やメモは対象から外し、監査モデルにはツールを使わせない。
 
 | コマンド | 用途 |
 | --- | --- |
 | `ctxguard status [--all]` | セッションの状態・使用率・アクティブ時間を確認 |
 | `ctxguard rereads [--json]` | 現在の作業ツリーで、別セッションと読み取り範囲が重なった回数とバイト数を確認 |
-| `ctxguard extend` | 人間専用の1回限り時間延長（`+30分` / `+60 tools`、トークン上限と Compaction 停止は不変・全条件の残量を表示） |
-| `ctxguard unlock [--session <ref>]` | 人間専用の緊急ロック解除（対象セッションの寿命強制ロックを解除しソフト運用へ切替） |
-| `ctxguard handoff [--lock]` | 機械生成ハンドオフを即時保存 |
-| `ctxguard check [--test-cmd "..."] [--dry-run]` | 成果物限定の第三者チェックを実行 |
-| `ctxguard resume [--raw-json]` | 最新のクリーン引き継ぎ事実シートを新セッション向けに表示 |
+| `ctxguard extend` | 稼働時間を 30 分、ツール呼び出しの上限を 60 回、1 回だけ延長する。トークン数と圧縮回数の上限は変わらない |
+| `ctxguard unlock [--session <ref>]` | 対象セッションのロックを解除し、警告のみの運用に切り替える |
+| `ctxguard handoff [--lock]` | 引き継ぎ用の記録をすぐに保存する |
+| `ctxguard check [--test-cmd "..."] [--dry-run]` | 成果物を別のモデルで検証する |
+| `ctxguard resume [--raw-json]` | 最新の引き継ぎ記録を表示する |
 | `ctxguard job <job_id> <artifact_path> [--status running]` | 任意の外部ジョブを手動登録・更新（`pueue` ジョブはハンドオフ時に自動収録） |
-| `ctxguard allow-history [--ttl-minutes 20]` | 人間専用の一時的な過去履歴読取許可 |
+| `ctxguard allow-history [--ttl-minutes 20]` | 過去の会話ログの読み取りを一時的に許可する |
 
 端末では `ctxguard --help` で目的から操作を選び、`ctxguard help rereads` や `ctxguard check --help` で詳しい使い方を確認できる。ヘルプの表示だけでは保存や監査は始まらない。
 
@@ -262,7 +285,7 @@ Codex CLI、Claude Code、Antigravity（`agy`）で共通のフックを使う�
 
 操作が決まっていれば `ctxguard-status`、`ctxguard-handoff`、`ctxguard-resume`、`ctxguard-check` を同じ接頭辞で直接呼び出せる。`extend`、`unlock`、`allow-history` は人間が別の端末で実行する。
 
-※ Codex CLI で初めてフックを有効化／更新した後は、Codex 内で `/hooks` を実行して Trust を付与する。
+Codex CLI のフックを追加・更新した後は、`/hooks` で内容を確認し、信頼するフックを承認する。
 
 Codex CLI では実験機能 `tui_extensions_statusline` を使い、[ステータスライン](private_dot_codex/statusline.py) に表示中のスレッドの状態を加える。`[12m(c1)]` は稼働時間が12分で、コンテキストを1回圧縮したことを表す。警告時には `[WARN(12m,c1)]` と表示する。稼働時間はフックの実行時に更新される。
 
@@ -278,24 +301,31 @@ Codex と Claude Code の `PostToolUse` で、`Read` や単純な `cat`、`head`
 
 計測用の記録は ctxguard の状態ディレクトリ内の `reads/` に保存する。記録するのは時刻、ハッシュ化したセッションと呼び出しの識別子、相対パス、ファイルのハッシュ、バイト範囲だけ。過去の会話ログからの集計や、読み取った本文の保存は行わない。
 
-## Structure
+## 設定ファイルの場所
 
-```
-~/dotfiles/
-├── flake.nix               # Common CLI packages and personal Mac configuration
-├── home.nix                # Home Manager modules and dotfiles
-├── home/                   # Shell configuration and coding agents
-├── .chezmoiignore          # Work and Linux ignore rules
-├── install.sh              # Bootstrap script
-├── run_once_*.sh.tmpl      # One-time setup scripts
-├── private_dot_config/     # ~/.config/*
-├── private_dot_local/      # ~/.local/*
-└── dot_*                   # ~/.*
-```
+個人用 Mac では Home Manager が静的な設定ファイルをリンクする。リンク先のファイルを変更するときは `~/dotfiles` にある元のファイルを編集して `dots apply` を実行する。
 
----
+| 変更したいもの | 編集するファイル |
+| --- | --- |
+| 共通 CLI とバージョンの固定先 | [flake.nix](flake.nix)、[flake.lock](flake.lock) |
+| Mac 固有の CLI と設定ファイルの配置 | [home.nix](home.nix) |
+| ログイン時の環境変数と Nix の読み込み | [home/zprofile](home/zprofile)、[home/nix-daemon.sh](home/nix-daemon.sh) |
+| zsh の履歴、補完、エイリアス、プロンプト | [home/zshrc-base](home/zshrc-base)、[home/zshrc](home/zshrc) |
+| Neovim、Ghostty、Rex などの設定 | [private_dot_config/](private_dot_config/) |
+| VS Code の設定とキー割り当て | [User/](private_Library/private_Application%20Support/private_Code/User/) |
+| コーディングエージェントの配布物と起動方法 | [home/agents.json](home/agents.json)、[home/agents.nix](home/agents.nix) |
+| 共通スキルとエージェントごとの配置 | [private_dot_agents/skills/](private_dot_agents/skills/)、[home/agent-settings.nix](home/agent-settings.nix) |
+| 仕事用と Linux 向けの設定 | [.chezmoiignore](.chezmoiignore)、[dot_zshrc.tmpl](dot_zshrc.tmpl)、[dot_zprofile.tmpl](dot_zprofile.tmpl) |
 
-## References
+### ローカルに残す情報
+
+Codex、Claude Code、Antigravity が書き換える設定は、[反映スクリプト](home/agent-settings.py)が既存の値を保ちながら不足する項目やフックを追加する。
+認証情報やアプリの実行状態はリポジトリにコピーしない。`private_` は chezmoi のファイル名規則であり、GitHub での公開範囲は変わらない。
+
+実験記録（`experiments/`）、生成した資料（`artifacts/`）、作業メモ（`tasks/`）は [.gitignore](.gitignore) と [.chezmoiignore](.chezmoiignore) で管理対象から外している。
+公開前に `git diff --cached` で送信する内容を確認する。
+
+## 参考資料
 
 - [chezmoi](https://www.chezmoi.io/)
 - [yutkat/dotfiles](https://github.com/yutkat/dotfiles)
