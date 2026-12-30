@@ -3,11 +3,11 @@
   dotfiles
 </h1>
 
-個人用の Apple Silicon Mac では、Home Manager で日常的に使うコマンドと設定ファイルを管理する。
+このリポジトリでは Nix を標準とし、共通の CLI を [flake.nix](flake.nix) で管理する。Apple Silicon 搭載の Mac では、Home Manager で設定ファイルも管理する。
 Node.js や pnpm など、プロジェクトごとにバージョンが変わるツールは各リポジトリの Nix Flake で指定する。
-仕事用のマシンと Linux では引き続き chezmoi を使う。
+プロジェクトに `mise.toml` がある場合は、[Nix と mise を併用できる](#mise-を併用する)。
 
-[初回セットアップ](#初回セットアップ) · [個人用 Mac の操作](#個人用-mac-の操作) · [開発環境の切り替え](#開発環境の切り替え) · [設定ファイルの場所](#設定ファイルの場所) · [個人スキルの使い方](#個人スキルの使い方)
+[初回セットアップ](#初回セットアップ) · [Home Manager の操作](#home-manager-の操作) · [開発環境の切り替え](#開発環境の切り替え) · [設定ファイルの場所](#設定ファイルの場所) · [個人スキルの使い方](#個人スキルの使い方)
 
 ## 初回セットアップ
 
@@ -20,27 +20,26 @@ git clone https://github.com/daikichiba9511/dotfiles.git ~/dotfiles
 ### 実行前に確認する設定
 
 - [Git の設定](dot_gitconfig)にはコミットに使う名前とメールアドレスが含まれる。別のアカウントで使う場合は自分の情報に変更する。
-- 個人用 Mac の [Codex の初期設定](home/codex.toml)では `approval_policy = "never"` と `sandbox_mode = "danger-full-access"` を指定している。既存の設定にこれらの項目がない場合に追加されるため、利用環境に合うかを確認する。
+- Home Manager が適用する [Codex の初期設定](home/codex.toml)では `approval_policy = "never"` と `sandbox_mode = "danger-full-access"` を指定している。既存の設定にこれらの項目がない場合に追加されるため、利用環境に合うかを確認する。
 - 既存の Mac を移行するときは、[Home Manager の配置先](home.nix)と重複するファイルや `~/.local/bin` の既存の CLI を退避する。
 - `nix profile list` に旧 `dotfiles` がある場合は、重複を避けるため移行前に `nix profile remove dotfiles` でその項目を外す。
 
-### 環境に合うコマンドを実行する
+### Nix でセットアップする
 
-[install.sh](install.sh) は実行時に `git pull --ff-only` でリポジトリを更新する。
-下表からマシンに合うコマンドを**一つだけ**選ぶ。
+[install.sh](install.sh) は引数を省略すると `nix` プロファイルを使う。実行時に `git pull --ff-only` でリポジトリを更新する。
 
-| 環境 | 初回に実行するコマンド | 設定とツールの管理 |
-| --- | --- | --- |
-| 個人用 Mac（Apple Silicon） | `bash ~/dotfiles/install.sh` | Nix と Home Manager |
-| Linux（標準構成） | `bash ~/dotfiles/install.sh` | chezmoi と Nix プロファイル |
-| 仕事用（mise 構成） | `bash ~/dotfiles/install.sh --profile mise` | chezmoi と mise |
+```sh
+bash ~/dotfiles/install.sh
+```
 
-個人用 Mac では [bin/install-nix](bin/install-nix) が必要に応じて Nix をインストールし、現在のユーザーに Home Manager の設定を適用する。
+Mac では [bin/install-nix](bin/install-nix) が必要に応じて Nix をインストールし、現在のユーザーに Home Manager の設定を適用する。
 完了後に新しいターミナルを開き、`dots --help` と `dots generations` で確認する。
 
-## 個人用 Mac の操作
+Linux では共通の CLI を Nix プロファイルで管理し、[設定ファイルを chezmoi で反映する](#chezmoi-で設定を反映する)。
 
-[`dots`](home/dots.sh) はどのディレクトリから実行しても `~/dotfiles` を使う。Graphviz は従来どおり `dot` で呼び出せる。
+## Home Manager の操作
+
+Mac では Home Manager が [`dots`](home/dots.sh) をインストールする。どのディレクトリから実行しても `~/dotfiles` を使う。Graphviz は従来どおり `dot` で呼び出せる。
 
 | やりたいこと | コマンド | 対象 |
 | --- | --- | --- |
@@ -57,8 +56,8 @@ git clone https://github.com/daikichiba9511/dotfiles.git ~/dotfiles
 
 | 使う範囲 | 編集先 | 追加する値 |
 | --- | --- | --- |
-| 個人用 Mac と Linux の Nix 構成で共通 | [flake.nix](flake.nix) の `tools` 内にある `with pkgs; [ … ]` | `btop` |
-| 個人用 Mac のみ | [home.nix](home.nix) の `home.packages` | `pkgs.btop` |
+| Mac と Linux で共通 | [flake.nix](flake.nix) の `tools` 内にある `with pkgs; [ … ]` | `btop` |
+| Mac のみ | [home.nix](home.nix) の `home.packages` | `pkgs.btop` |
 | 特定のプロジェクトのみ | そのリポジトリの `flake.nix` にある開発シェルの `packages` | `pkgs.btop` |
 
 `~/dotfiles` を編集したら `dots apply` でこの Mac に反映する。削除するときは一覧から該当項目を外して再度 `dots apply` を実行する。
@@ -111,23 +110,30 @@ home-manager switch --impure --flake ~/dotfiles
 
 ## 開発環境の切り替え
 
-個人用 Mac では Home Manager が direnv と nix-direnv をインストールし、[zsh の設定](home/zshrc)でディレクトリ移動時の処理を登録する。
+### Nix Flake を使う
+
+Mac では Home Manager が direnv と nix-direnv をインストールし、[zsh の設定](home/zshrc)でディレクトリ移動時の処理を登録する。
 
 - 一時的に使う場合は、プロジェクトのルートで `nix develop` を実行する。
 - 自動で切り替える場合は、`.envrc` に `use flake` があることと、ほかに実行される処理を確認してから `direnv allow` を実行する。以後はディレクトリに入ると開発環境が有効になり、外に出ると元の環境に戻る。
-- チームのリポジトリが mise を使う場合は、そこで `mise exec -- <コマンド>` を実行する。
 
 **pnpm が見つからないとき**は、まずプロジェクトの `flake.nix` に pnpm が含まれているかを確認する。
 そのディレクトリで `nix develop --command pnpm --version` が成功し、通常のシェルでは見つからない場合は、`direnv status` で `.envrc` の読み込み状況を確認する。
 `.envrc` を変更したときは、内容を確認して再度 `direnv allow` を実行する。
 
-## 仕事用と Linux での反映
+### mise を併用する
 
-`chezmoi source-path ~/.zshrc` のように配置先から編集元を調べ、`~/dotfiles` 内で編集する。
-`chezmoi diff` で変更を確認してから `chezmoi apply` で反映する。ローカルの変更を上書きしてよい場合は `chezmoi apply --force` を使える。
+Mac では [Home Manager](home.nix) が mise もインストールする。プロジェクトの `mise.toml` を確認し、そのディレクトリで `mise exec -- <コマンド>` を実行する。
 
-Linux の Nix 構成では [適用スクリプト](run_onchange_before_15-apply-nix-profile.sh.tmpl) が `flake.nix` または `flake.lock` の変更を検出し、Nix プロファイルを更新する。
-仕事用では [mise の設定](private_dot_config/mise/config.toml.tmpl)を使い、zsh の起動時に mise を有効にする。
+たとえば、プロジェクトが指定した Bun のバージョンを確認するには次のコマンドを使う。
+
+```sh
+mise exec -- bun --version
+```
+
+mise の設定はこのコマンドの実行中だけ有効になる。普段のシェルで使う Bun は変わらない。
+
+併用するだけなら `install.sh` の `--profile mise` は不要。このオプションは、共通の CLI も [mise](private_dot_config/mise/config.toml.tmpl) で管理し、設定ファイルを chezmoi で配置するときに使う。
 
 ## エディタとターミナル
 
@@ -235,7 +241,7 @@ agy の非対話レビューは `agy -p '/nnc-mode この差分をレビュー�
 ## ctxguard でセッションを引き継ぐ
 
 Codex CLI、Claude Code、Antigravity は [ctxguard](tools/ctxguard/) のフックを使う。
-個人用 Mac では Home Manager が `~/.local/bin/ctxguard` に配置する。仕事用と Linux では `chezmoi apply` の際にビルドする。
+Home Manager は ctxguard をビルドして `~/.local/bin/ctxguard` に配置する。chezmoi を使う場合は `chezmoi apply` の際にビルドする。
 
 [設定ファイル](private_dot_config/ctxguard/config.json)は `~/.config/ctxguard/config.json` に配置される。
 セッションの状態と引き継ぎ用の記録は `~/.local/state/ctxguard/` に保存する。
@@ -303,7 +309,7 @@ Codex と Claude Code の `PostToolUse` で、`Read` や単純な `cat`、`head`
 
 ## 設定ファイルの場所
 
-個人用 Mac では Home Manager が静的な設定ファイルをリンクする。リンク先のファイルを変更するときは `~/dotfiles` にある元のファイルを編集して `dots apply` を実行する。
+Home Manager は静的な設定ファイルをリンクする。変更するときは `~/dotfiles` にある元のファイルを編集して `dots apply` を実行する。
 
 | 変更したいもの | 編集するファイル |
 | --- | --- |
@@ -315,7 +321,15 @@ Codex と Claude Code の `PostToolUse` で、`Read` や単純な `cat`、`head`
 | VS Code の設定とキー割り当て | [User/](private_Library/private_Application%20Support/private_Code/User/) |
 | コーディングエージェントの配布物と起動方法 | [home/agents.json](home/agents.json)、[home/agents.nix](home/agents.nix) |
 | 共通スキルとエージェントごとの配置 | [private_dot_agents/skills/](private_dot_agents/skills/)、[home/agent-settings.nix](home/agent-settings.nix) |
-| 仕事用と Linux 向けの設定 | [.chezmoiignore](.chezmoiignore)、[dot_zshrc.tmpl](dot_zshrc.tmpl)、[dot_zprofile.tmpl](dot_zprofile.tmpl) |
+| mise の共通設定 | [home/mise.toml](home/mise.toml) |
+| chezmoi の除外設定と zsh のテンプレート | [.chezmoiignore](.chezmoiignore)、[dot_zshrc.tmpl](dot_zshrc.tmpl)、[dot_zprofile.tmpl](dot_zprofile.tmpl) |
+
+### chezmoi で設定を反映する
+
+`chezmoi source-path ~/.zshrc` のように配置先から編集元を調べ、`~/dotfiles` 内で編集する。
+`chezmoi diff` で変更を確認してから `chezmoi apply` で反映する。ローカルの変更を上書きしてよい場合は `chezmoi apply --force` を使える。
+
+Linux の Nix 構成では [適用スクリプト](run_onchange_before_15-apply-nix-profile.sh.tmpl) が `flake.nix` または `flake.lock` の変更を検出し、Nix プロファイルを更新する。
 
 ### ローカルに残す情報
 
