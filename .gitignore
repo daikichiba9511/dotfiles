@@ -32,3 +32,14 @@ credentials*
 
 # local working notes (Claude Code 等の作業メモ)
 tasks/
+
+# Local experiments, generated documents and tool state
+/experiments/
+/artifacts/
+/.playwright-cli/
+/.ruff_cache/
+/.claude/settings.local.json
+
+# Retired editor screenshots
+/assets/neovim_markdown.png
+/assets/neovim_python.png

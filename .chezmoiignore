@@ -14,6 +14,9 @@ Library/LaunchAgents
 home
 home.nix
 README.md
+assets
+artifacts
+tasks
 experiments
 tools
 flake.nix
